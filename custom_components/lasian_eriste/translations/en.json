@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Lasian Eriste stove",
+        "description": "Configure local TCP access (2WC protocol, zero polling). Built-in schedule: 06:00 → 20 °C, 17:00 → 21 °C, 21:00 → 18 °C.",
+        "data": {
+          "host": "Wi-Fi module IP address",
+          "port": "TCP port",
+          "enable_schedule": "Enable built-in daily schedule (06:00/17:00/21:00)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the Wi-Fi module on the local network.",
+      "invalid_response": "Unexpected response from module (2WC protocol mismatch).",
+      "unknown": "Unexpected error during connection."
+    },
+    "abort": {
+      "already_configured": "This stove is already configured."
+    }
+  }
+}

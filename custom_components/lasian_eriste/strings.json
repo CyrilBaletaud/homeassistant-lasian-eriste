@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connexion au poêle Lasian Eriste",
+        "description": "Configurez l'accès TCP local (protocole 2WC, sans polling). Programmation intégrée : 06h00 → 20 °C, 17h00 → 21 °C, 21h00 → 18 °C.",
+        "data": {
+          "host": "Adresse IP du module Wi-Fi",
+          "port": "Port TCP",
+          "enable_schedule": "Activer la programmation horaire intégrée (06h/17h/21h)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible de joindre le module Wi-Fi sur le réseau local.",
+      "invalid_response": "Réponse inattendue du module (protocole 2WC non reconnu).",
+      "unknown": "Erreur inattendue lors de la connexion."
+    },
+    "abort": {
+      "already_configured": "Ce poêle est déjà configuré."
+    }
+  }
+}

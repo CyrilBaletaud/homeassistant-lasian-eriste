@@ -1,0 +1,183 @@
+"""Unit tests for Lasian2WCClient against a local mock 2WC TCP server."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+PKG_DIR = ROOT / "custom_components" / "lasian_eriste"
+
+
+def _load_api_module():
+    """Load const.py and api.py without executing __init__.py (which imports homeassistant)."""
+    pkg_parent = types.ModuleType("custom_components")
+    pkg_parent.__path__ = [str(ROOT / "custom_components")]
+    pkg = types.ModuleType("custom_components.lasian_eriste")
+    pkg.__path__ = [str(PKG_DIR)]
+    sys.modules.setdefault("custom_components", pkg_parent)
+    sys.modules["custom_components.lasian_eriste"] = pkg
+
+    const_spec = importlib.util.spec_from_file_location(
+        "custom_components.lasian_eriste.const", PKG_DIR / "const.py"
+    )
+    assert const_spec and const_spec.loader
+    const_mod = importlib.util.module_from_spec(const_spec)
+    sys.modules["custom_components.lasian_eriste.const"] = const_mod
+    const_spec.loader.exec_module(const_mod)
+
+    api_spec = importlib.util.spec_from_file_location(
+        "custom_components.lasian_eriste.api", PKG_DIR / "api.py"
+    )
+    assert api_spec and api_spec.loader
+    api_mod = importlib.util.module_from_spec(api_spec)
+    sys.modules["custom_components.lasian_eriste.api"] = api_mod
+    api_spec.loader.exec_module(api_mod)
+    return api_mod
+
+
+api = _load_api_module()
+
+
+class Mock2WCServer:
+    """In-memory mock of the Lasian Eriste 2WC port-80 TCP protocol."""
+
+    def __init__(self, initial_val: int = 206) -> None:
+        self.firmware_hex = "110000523033303030303031"  # R03000001
+        self.record = f"12005a{initial_val:04x}006401900001000100000000"
+        self.requests: list[list[str]] = []
+        self.transient_errors_remaining = 0
+        self._server: asyncio.AbstractServer | None = None
+        self.port: int = 0
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._handle_client, "127.0.0.1", 0)
+        sock = self._server.sockets[0]
+        self.port = int(sock.getsockname()[1])
+
+    async def stop(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+
+    async def _handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            data = await reader.read(4096)
+            if not data:
+                return
+            req = json.loads(data.decode("utf-8"))
+            self.requests.append(req)
+
+            if self.transient_errors_remaining > 0:
+                self.transient_errors_remaining -= 1
+                writer.write(b'["ERR","1","4"]')
+                await writer.drain()
+                return
+
+            cmds = req[2:]
+            out: list[str] = ["2WC", str(len(cmds))]
+            for cmd in cmds:
+                c = cmd.lower()
+                if c == "0311":
+                    out.append(self.firmware_hex)
+                elif c == "0312005a":
+                    out.append(self.record)
+                elif c.startswith("0512005a") and len(c) == 36:
+                    self.record = c[2:]
+                    out.append(self.record)
+                else:
+                    writer.write(b'["ERR","1","4"]')
+                    await writer.drain()
+                    return
+
+            writer.write(json.dumps(out, separators=(",", ":")).encode("utf-8"))
+            await writer.drain()
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
+    """Tests for Lasian2WCClient."""
+
+    async def asyncSetUp(self) -> None:
+        self.server = Mock2WCServer(initial_val=206)
+        await self.server.start()
+        self.client = api.Lasian2WCClient("127.0.0.1", port=self.server.port, timeout=2.0)
+
+    async def asyncTearDown(self) -> None:
+        await self.server.stop()
+
+    async def test_probe_decodes_firmware_and_setpoint(self) -> None:
+        probe = await self.client.async_probe()
+        self.assertEqual(probe.firmware, "R03000001")
+        self.assertAlmostEqual(probe.setpoint_c, 20.6)
+        self.assertAlmostEqual(probe.min_c, 10.0)
+        self.assertAlmostEqual(probe.max_c, 40.0)
+        self.assertEqual(self.server.requests, [["2WC", "2", "0311", "0312005A"]])
+
+    async def test_set_setpoint_schedule_values(self) -> None:
+        for target_c, expected_hex in ((20.0, "00c8"), (21.0, "00d2"), (18.0, "00b4")):
+            res = await self.client.async_set_setpoint(
+                target_c, retry_delays=(0.01, 0.01), step_delay=0.01
+            )
+            self.assertTrue(res.changed)
+            self.assertAlmostEqual(res.applied_c, target_c)
+            self.assertEqual(
+                self.server.record,
+                f"12005a{expected_hex}006401900001000100000000",
+            )
+
+        write_cmds = [
+            req[2]
+            for req in self.server.requests
+            if len(req) == 3 and req[2].startswith("05")
+        ]
+        self.assertEqual(
+            write_cmds,
+            [
+                "0512005a00c8006401900001000100000000",
+                "0512005a00d2006401900001000100000000",
+                "0512005a00b4006401900001000100000000",
+            ],
+        )
+
+    async def test_set_setpoint_skips_write_when_already_at_target(self) -> None:
+        self.server.record = "12005a00c8006401900001000100000000"  # 20.0 °C
+        res = await self.client.async_set_setpoint(
+            20.0, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertFalse(res.changed)
+        self.assertAlmostEqual(res.applied_c, 20.0)
+        self.assertEqual(self.server.requests, [["2WC", "1", "0312005A"]])
+
+    async def test_set_setpoint_retries_on_transient_err_1_4(self) -> None:
+        self.server.transient_errors_remaining = 1
+        res = await self.client.async_set_setpoint(
+            20.0, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res.changed)
+        self.assertEqual(res.attempts, 2)
+        self.assertAlmostEqual(res.applied_c, 20.0)
+
+    async def test_set_setpoint_rejects_out_of_bounds(self) -> None:
+        for bad_temp in (9.5, 40.5):
+            with self.assertRaises(api.LasianValueError):
+                await self.client.async_set_setpoint(
+                    bad_temp, retry_delays=(0.01, 0.01), step_delay=0.01
+                )
+        self.assertEqual(self.server.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

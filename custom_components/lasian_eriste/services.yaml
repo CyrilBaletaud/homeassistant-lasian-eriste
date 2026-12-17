@@ -1,0 +1,21 @@
+set_temperature:
+  name: Régler la consigne de température
+  description: Envoie une nouvelle température de consigne au poêle Lasian Eriste en local (protocole 2WC).
+  fields:
+    temperature:
+      name: Température cible
+      description: Consigne souhaitée en °C (par pas de 0,1 °C, entre 10,0 °C et 40,0 °C).
+      required: true
+      example: 20.0
+      selector:
+        number:
+          min: 10.0
+          max: 40.0
+          step: 0.1
+          unit_of_measurement: "°C"
+    entry_id:
+      name: ID de l'entrée (optionnel)
+      description: Identifiant de l'entrée de configuration ciblée si plusieurs poêles sont configurés.
+      required: false
+      selector:
+        text:
