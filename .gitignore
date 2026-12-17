@@ -15,10 +15,11 @@ secrets.yaml
 *.local.json
 .env
 
-# OS & Editors
+# OS, Editors & Logs
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.swo
+*.log
