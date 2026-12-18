@@ -3,11 +3,11 @@
     "step": {
       "user": {
         "title": "Connect to Lasian Eriste stove",
-        "description": "Configure local TCP access (2WC protocol, zero polling). Built-in schedule: 06:00 → 20 °C, 17:00 → 21 °C, 21:00 → 18 °C.",
+        "description": "Configure local TCP access (2WC protocol, zero polling). Schedule slots (Morning 06:00/20 °C, Evening 17:00/21 °C, Night 21:00/18 °C) can then be adjusted directly from your dashboard.",
         "data": {
           "host": "Wi-Fi module IP address",
           "port": "TCP port",
-          "enable_schedule": "Enable built-in daily schedule (06:00/17:00/21:00)"
+          "enable_schedule": "Enable daily schedule by default"
         }
       }
     },

@@ -57,15 +57,20 @@ class LasianEristeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception probing Lasian Eriste")
                 errors["base"] = "unknown"
             else:
+                data: dict[str, Any] = {
+                    CONF_HOST: host,
+                    CONF_PORT: port,
+                    CONF_ENABLE_SCHEDULE: enable_schedule,
+                    "firmware": probe.firmware,
+                    "initial_setpoint": probe.setpoint_c,
+                }
+                if probe.status is not None:
+                    data["initial_ambient"] = probe.status.ambient_c
+                    data["initial_status_hex"] = probe.status.raw_hex
+
                 return self.async_create_entry(
                     title=f"Lasian Eriste ({host})",
-                    data={
-                        CONF_HOST: host,
-                        CONF_PORT: port,
-                        CONF_ENABLE_SCHEDULE: enable_schedule,
-                        "firmware": probe.firmware,
-                        "initial_setpoint": probe.setpoint_c,
-                    },
+                    data=data,
                 )
 
         return self.async_show_form(

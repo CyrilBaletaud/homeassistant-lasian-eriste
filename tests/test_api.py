@@ -49,6 +49,7 @@ class Mock2WCServer:
 
     def __init__(self, initial_val: int = 206) -> None:
         self.firmware_hex = "110000523033303030303031"  # R03000001
+        self.status_hex = "10000100640b0004060000be20000000012801"  # Veille, 100°C, 19.0°C, 06:00
         self.record = f"12005a{initial_val:04x}006401900001000100000000"
         self.requests: list[list[str]] = []
         self.transient_errors_remaining = 0
@@ -85,7 +86,9 @@ class Mock2WCServer:
             out: list[str] = ["2WC", str(len(cmds))]
             for cmd in cmds:
                 c = cmd.lower()
-                if c == "0311":
+                if c == "0310":
+                    out.append(self.status_hex)
+                elif c == "0311":
                     out.append(self.firmware_hex)
                 elif c == "0312005a":
                     out.append(self.record)
@@ -118,13 +121,47 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.server.stop()
 
-    async def test_probe_decodes_firmware_and_setpoint(self) -> None:
+    async def test_probe_decodes_firmware_status_and_setpoint(self) -> None:
         probe = await self.client.async_probe()
         self.assertEqual(probe.firmware, "R03000001")
         self.assertAlmostEqual(probe.setpoint_c, 20.6)
         self.assertAlmostEqual(probe.min_c, 10.0)
         self.assertAlmostEqual(probe.max_c, 40.0)
-        self.assertEqual(self.server.requests, [["2WC", "2", "0311", "0312005A"]])
+        self.assertIsNotNone(probe.status)
+        assert probe.status is not None
+        self.assertEqual(probe.status.state_code, 11)
+        self.assertEqual(probe.status.state_label, "Veille")
+        self.assertEqual(probe.status.flue_c, 100)
+        self.assertAlmostEqual(probe.status.ambient_c, 19.0)
+        self.assertEqual(probe.status.stove_clock, "06:00")
+        self.assertEqual(
+            self.server.requests, [["2WC", "3", "0311", "0310", "0312005A"]]
+        )
+
+    async def test_read_status_and_setpoint(self) -> None:
+        status, sp_c, min_c, max_c = await self.client.async_read_status_and_setpoint()
+        self.assertEqual(status.state_label, "Veille")
+        self.assertAlmostEqual(status.ambient_c, 19.0)
+        self.assertEqual(status.flue_c, 100)
+        self.assertAlmostEqual(sp_c, 20.6)
+        self.assertAlmostEqual(min_c, 10.0)
+        self.assertAlmostEqual(max_c, 40.0)
+        self.assertEqual(self.server.requests, [["2WC", "2", "0310", "0312005A"]])
+
+    async def test_parse_status_record_real_frames(self) -> None:
+        cases = (
+            ("10000000c9050004185500cd10010000003001", 5, "Marche", 201, 20.5, "18:55"),
+            ("10000000cb060004190800d230010000013001", 6, "Modulation", 203, 21.0, "19:08"),
+            ("100001008b0a0004194200d930000000012801", 10, "Extinction", 139, 21.7, "19:42"),
+            ("10000100140b0004060300be20000000012801", 11, "Veille", 20, 19.0, "06:03"),
+        )
+        for frame, code, label, flue, ambient, clock in cases:
+            st = api.parse_status_record(frame)
+            self.assertEqual(st.state_code, code)
+            self.assertEqual(st.state_label, label)
+            self.assertEqual(st.flue_c, flue)
+            self.assertAlmostEqual(st.ambient_c, ambient)
+            self.assertEqual(st.stove_clock, clock)
 
     async def test_set_setpoint_schedule_values(self) -> None:
         for target_c, expected_hex in ((20.0, "00c8"), (21.0, "00d2"), (18.0, "00b4")):

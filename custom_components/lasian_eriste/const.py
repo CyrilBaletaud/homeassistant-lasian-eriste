@@ -17,9 +17,29 @@ DEFAULT_SCHEDULE: tuple[tuple[int, int, float], ...] = (
     (21, 0, 18.0),
 )
 
+# Adjustable schedule slots: (key, French label, default hour, default minute, default temp)
+SCHEDULE_SLOTS_DEFAULTS: tuple[tuple[str, str, int, int, float], ...] = (
+    ("morning", "Matin", 6, 0, 20.0),
+    ("evening", "Soir", 17, 0, 21.0),
+    ("night", "Nuit", 21, 0, 18.0),
+)
+
+UI_MIN_TEMP = 10.0
+UI_MAX_TEMP = 30.0
+UI_STEP_TEMP = 0.5
+
+CMD_STATUS = "0310"
 CMD_FIRMWARE = "0311"
 CMD_READ_SETPOINT = "0312005A"
 SETPOINT_PREFIX = "12005a"
+
+STOVE_STATE_LABELS: dict[int, str] = {
+    0: "Arrêt",
+    5: "Marche",
+    6: "Modulation",
+    10: "Extinction",
+    11: "Veille",
+}
 
 MIN_TEMP = 10.0
 MAX_TEMP = 40.0

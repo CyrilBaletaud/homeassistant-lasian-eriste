@@ -10,11 +10,13 @@ import re
 from .const import (
     CMD_FIRMWARE,
     CMD_READ_SETPOINT,
+    CMD_STATUS,
     DEFAULT_PORT,
     DEFAULT_TIMEOUT,
     MAX_TEMP,
     MIN_TEMP,
     SETPOINT_PREFIX,
+    STOVE_STATE_LABELS,
 )
 
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
@@ -37,14 +39,28 @@ class LasianValueError(LasianError):
 
 
 @dataclass(slots=True, frozen=True)
+class StoveStatus:
+    """Decoded 19-byte real-time status frame from 0310."""
+
+    raw_hex: str
+    state_code: int
+    state_label: str
+    b2: int
+    flue_c: int
+    ambient_c: float
+    stove_clock: str
+
+
+@dataclass(slots=True, frozen=True)
 class DeviceProbeResult:
-    """Result of probing firmware and setpoint from the module."""
+    """Result of probing firmware, status, and setpoint from the module."""
 
     firmware: str
     setpoint_c: float
     min_c: float
     max_c: float
     raw_record: str
+    status: StoveStatus | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -80,6 +96,30 @@ def parse_setpoint_record(record: str) -> tuple[float, float, float]:
     min_c = int(rec[10:14], 16) / 10.0
     max_c = int(rec[14:18], 16) / 10.0
     return current_c, min_c, max_c
+
+
+def parse_status_record(hex_str: str) -> StoveStatus:
+    """Parse a 19-byte 0310 hex payload into StoveStatus."""
+    cleaned = hex_str.strip().lower()
+    if not cleaned or len(cleaned) % 2 != 0 or not _HEX_RE.match(cleaned):
+        raise LasianProtocolError(f"Invalid 0310 payload: {hex_str!r}")
+    raw = bytes.fromhex(cleaned)
+    if len(raw) < 18 or raw[0] != 0x10:
+        raise LasianProtocolError(f"Unexpected 0310 status frame: {hex_str!r}")
+    state_code = raw[5]
+    state_label = STOVE_STATE_LABELS.get(state_code, f"Code {state_code}")
+    flue_c = int.from_bytes(raw[3:5], "big", signed=False)
+    ambient_c = int.from_bytes(raw[10:12], "big", signed=False) / 10.0
+    stove_clock = f"{raw[8]:02x}:{raw[9]:02x}"
+    return StoveStatus(
+        raw_hex=cleaned,
+        state_code=state_code,
+        state_label=state_label,
+        b2=raw[2],
+        flue_c=flue_c,
+        ambient_c=ambient_c,
+        stove_clock=stove_clock,
+    )
 
 
 class Lasian2WCClient:
@@ -171,10 +211,13 @@ class Lasian2WCClient:
         return [str(item) for item in parsed[2:]]
 
     async def async_probe(self) -> DeviceProbeResult:
-        """Read firmware ID and current setpoint in a single TCP connection."""
+        """Read firmware ID, live status, and current setpoint in a single TCP connection."""
         async with self._lock:
-            fw_hex, rec = await self._exchange([CMD_FIRMWARE, CMD_READ_SETPOINT])
+            fw_hex, status_hex, rec = await self._exchange(
+                [CMD_FIRMWARE, CMD_STATUS, CMD_READ_SETPOINT]
+            )
         firmware = parse_firmware(fw_hex)
+        status = parse_status_record(status_hex)
         current_c, min_c, max_c = parse_setpoint_record(rec)
         return DeviceProbeResult(
             firmware=firmware,
@@ -182,6 +225,7 @@ class Lasian2WCClient:
             min_c=min_c,
             max_c=max_c,
             raw_record=rec.lower(),
+            status=status,
         )
 
     async def async_read_setpoint(self) -> tuple[str, float, float, float]:
@@ -190,6 +234,16 @@ class Lasian2WCClient:
             (rec,) = await self._exchange([CMD_READ_SETPOINT])
         current_c, min_c, max_c = parse_setpoint_record(rec)
         return rec.lower(), current_c, min_c, max_c
+
+    async def async_read_status_and_setpoint(
+        self,
+    ) -> tuple[StoveStatus, float, float, float]:
+        """Read 0310 status and 0312005A setpoint in a single TCP connection."""
+        async with self._lock:
+            status_hex, rec = await self._exchange([CMD_STATUS, CMD_READ_SETPOINT])
+        status = parse_status_record(status_hex)
+        current_c, min_c, max_c = parse_setpoint_record(rec)
+        return status, current_c, min_c, max_c
 
     async def async_set_setpoint(
         self,
