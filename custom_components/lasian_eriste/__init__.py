@@ -99,6 +99,7 @@ class LasianRuntimeData:
     ambient_c: float | None = None
     flue_c: int | None = None
     fan_level: int | None = None
+    standby_enabled: bool | None = None
     stove_status: StoveStatus | None = None
     fan_auto_status: str = "idle"
     last_fan_change_mono: float | None = None
@@ -320,21 +321,28 @@ async def async_refresh_status(
     source: str = "manual_refresh",
     raise_on_error: bool = True,
 ) -> bool:
-    """Read 0310 + 0312005A + 030E023F in one batch and update telemetry sensors."""
+    """Read 0310 + 0312005A + 030E023F + 030E02B9 in one batch and update telemetry."""
     try:
-        status, setpoint_c, fan_level = await runtime_data.client.async_read_telemetry()
+        (
+            status,
+            setpoint_c,
+            fan_level,
+            standby_enabled,
+        ) = await runtime_data.client.async_read_telemetry()
         runtime_data.stove_status = status
         runtime_data.ambient_c = status.ambient_c
         runtime_data.flue_c = status.flue_c
         runtime_data.fan_level = fan_level
+        runtime_data.standby_enabled = standby_enabled
         runtime_data.last_setpoint_c = setpoint_c
         runtime_data.last_updated_at = dt_util.utcnow().isoformat()
         runtime_data.last_source = source
         fan_label = FAN_LEVEL_TO_OPTION.get(fan_level, str(fan_level))
+        sb_label = "ON" if standby_enabled else "OFF"
         runtime_data.last_status = (
             f"refreshed ({status.state_label}, fumées={status.flue_c} °C, "
             f"ambiante={status.ambient_c:.1f} °C, consigne={setpoint_c:.1f} °C, "
-            f"ventilation={fan_label})"
+            f"ventilation={fan_label}, standby={sb_label})"
         )
         _LOGGER.info(
             "Lasian Eriste (%s) [%s]: %s",
@@ -405,6 +413,53 @@ async def async_apply_fan_level(
             "Failed setting Lasian Eriste (%s) fan level to %s [%s]: %s",
             runtime_data.host,
             level,
+            source,
+            err,
+        )
+        if raise_on_error:
+            raise HomeAssistantError(str(err)) from err
+    finally:
+        async_dispatcher_send(
+            hass,
+            SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
+        )
+
+
+async def async_apply_standby(
+    hass: HomeAssistant,
+    runtime_data: LasianRuntimeData,
+    enabled: bool,
+    *,
+    source: str,
+    raise_on_error: bool = True,
+) -> None:
+    """Toggle Stand-by mode (030E02B9) on the stove and notify entities."""
+    try:
+        result = await runtime_data.client.async_set_standby(enabled)
+        runtime_data.standby_enabled = result.applied
+        runtime_data.last_updated_at = dt_util.utcnow().isoformat()
+        runtime_data.last_source = source
+        prev_label = "ON" if result.previous else "OFF"
+        applied_label = "ON" if result.applied else "OFF"
+        runtime_data.last_status = (
+            f"standby applied ({prev_label} -> {applied_label}, attempts={result.attempts})"
+            if result.changed
+            else f"standby unchanged ({applied_label})"
+        )
+        _LOGGER.info(
+            "Lasian Eriste (%s) [%s]: %s",
+            runtime_data.host,
+            source,
+            runtime_data.last_status,
+        )
+    except LasianError as err:
+        runtime_data.last_updated_at = dt_util.utcnow().isoformat()
+        runtime_data.last_source = source
+        runtime_data.last_status = f"standby error: {err}"
+        _LOGGER.error(
+            "Failed setting Lasian Eriste (%s) standby=%s [%s]: %s",
+            runtime_data.host,
+            enabled,
             source,
             err,
         )

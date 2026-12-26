@@ -1,7 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.4) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.0) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.4.4";
+const CARD_VERSION = "0.5.0";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
@@ -565,7 +565,7 @@ ha-card {
 /* Mode pills */
 .le-pills {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   min-width: 0;
   box-sizing: border-box;
@@ -627,6 +627,15 @@ ha-card {
 
 .le-pill.pill-auto.active .le-pill-dot {
   background: var(--le-amber);
+}
+
+.le-pill.pill-standby.active {
+  background: color-mix(in srgb, var(--le-blue) 18%, transparent);
+  border-color: color-mix(in srgb, var(--le-blue) 50%, transparent);
+}
+
+.le-pill.pill-standby.active .le-pill-dot {
+  background: var(--le-blue);
 }
 
 /* Schedule drawer */
@@ -917,6 +926,7 @@ class LasianEristeCard extends HTMLElement {
       setpoint: `sensor.${p}_derniere_consigne_appliquee`,
       next: `sensor.${p}_prochain_creneau`,
       fan: `select.${p}_ventilation`,
+      standby: `switch.${p}_stand_by`,
       fanAuto: `switch.${p}_asservissement_ventilation`,
       polling: `switch.${p}_suivi_temps_reel`,
       schedule: `switch.${p}_programmation_active`,
@@ -1078,6 +1088,14 @@ class LasianEristeCard extends HTMLElement {
       buttons[0] ||
       "";
 
+    const standbyEid = findMatch(switches, (eid, st) => {
+      const lbl = entityLabel(eid, st);
+      return (
+        lbl.includes("stand_by") ||
+        lbl.includes("stand-by") ||
+        lbl.includes("standby")
+      );
+    });
     const fanAutoEid = findMatch(switches, (eid, st) => {
       const lbl = entityLabel(eid, st);
       return lbl.includes("asservissement") || lbl.includes("fan_auto");
@@ -1119,6 +1137,7 @@ class LasianEristeCard extends HTMLElement {
       setpoint: setpointEid || fallback.setpoint,
       next: nextEid || fallback.next,
       fan: fanEid || fallback.fan,
+      standby: standbyEid || fallback.standby,
       fanAuto: fanAutoEid || fallback.fanAuto,
       polling: pollingEid || fallback.polling,
       schedule: scheduleEid || fallback.schedule,
@@ -1228,6 +1247,9 @@ class LasianEristeCard extends HTMLElement {
           </div>
 
           <div class="le-pills">
+            <button type="button" class="le-pill pill-standby" id="pill-standby">
+              <span class="le-pill-dot"></span><span>Stand-by</span>
+            </button>
             <button type="button" class="le-pill pill-auto" id="pill-auto">
               <span class="le-pill-dot"></span><span>Asservissement</span>
             </button>
@@ -1272,6 +1294,7 @@ class LasianEristeCard extends HTMLElement {
       fanMode: q("#fan-mode"),
       fanRow: q("#fan-row"),
       fanButtons: Array.from(this.shadowRoot.querySelectorAll(".le-fan-btn")),
+      pillStandby: q("#pill-standby"),
       pillAuto: q("#pill-auto"),
       pillPolling: q("#pill-polling"),
       pillSchedule: q("#pill-schedule"),
@@ -1293,6 +1316,7 @@ class LasianEristeCard extends HTMLElement {
     this._els.fanButtons.forEach((btn) => {
       btn.addEventListener("click", () => this._handleFanSelect(btn.dataset.fan));
     });
+    this._els.pillStandby.addEventListener("click", () => this._toggleSwitch("standby"));
     this._els.pillAuto.addEventListener("click", () => this._toggleSwitch("fanAuto"));
     this._els.pillPolling.addEventListener("click", () => this._toggleSwitch("polling"));
     this._els.pillSchedule.addEventListener("click", () => this._toggleSwitch("schedule"));
@@ -1531,6 +1555,7 @@ class LasianEristeCard extends HTMLElement {
     });
 
     // Mode pills
+    els.pillStandby.classList.toggle("active", states[ids.standby]?.state === "on");
     els.pillAuto.classList.toggle("active", fanAutoOn);
     els.pillPolling.classList.toggle("active", states[ids.polling]?.state === "on");
     els.pillSchedule.classList.toggle("active", states[ids.schedule]?.state === "on");

@@ -173,6 +173,8 @@ Cross-vérifiés avec la filemap officielle `2ways_SYEVO0000564_000000000001-las
 | `030E038C` | `0e038c0000fff9000700000001038c0000` | `0` | `-7..+7` | `RW` | Ajustement fin ventilateur (signé int16) |
 | `030E0171` | `0e01710006000100060000000101710000` | `6` | `1..6` | `RW` | Nombre de paliers manuels combustion (`P03`) |
 | `030E023C` | `0e023c00000000000100000001023c0000` | `0` | `0..1` | `RW` | Chauffage automatique uniquement (`A04`) |
+| **`030E02B9`** | `0e02b90001000000010000000102b90000` | **`1`** | **`0..1`** | **`RW`** | **Interrupteur Stand-by (`1`=ON, `0`=OFF — écriture `050e02b9...` validée)** |
+| `030E0198` | `0e01980002000000020000000101980000` | `2` | `0..2` | `RW` | **Paramètre `A01`** (bascule automatiquement `1 ↔ 2` avec `030E02B9` : `1`=Modulation seule, `2`=Modulation + Standby) |
 
 ### Validation en direct de l'écriture sur `030E023F` (`V6 → V1 → V4`)
 

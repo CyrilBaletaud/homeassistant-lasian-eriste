@@ -11,6 +11,7 @@ from .const import (
     CMD_FIRMWARE,
     CMD_READ_FAN,
     CMD_READ_SETPOINT,
+    CMD_READ_STANDBY,
     CMD_STATUS,
     DEFAULT_PORT,
     DEFAULT_TIMEOUT,
@@ -20,6 +21,7 @@ from .const import (
     MAX_TEMP,
     MIN_TEMP,
     SETPOINT_PREFIX,
+    STANDBY_PREFIX,
     STOVE_STATE_LABELS,
 )
 
@@ -90,6 +92,17 @@ class FanWriteResult:
     attempts: int
 
 
+@dataclass(slots=True, frozen=True)
+class StandbyWriteResult:
+    """Result of toggling the Stand-by mode (030E02B9) on the module."""
+
+    previous: bool
+    target: bool
+    applied: bool
+    changed: bool
+    attempts: int
+
+
 def parse_firmware(hex_str: str) -> str:
     """Decode the 0311 firmware hex payload (e.g. '110000523033303030303031' -> 'R03000001')."""
     cleaned = hex_str.strip()
@@ -123,6 +136,17 @@ def parse_fan_record(record: str) -> tuple[int, int, int]:
     min_level = int(rec[10:14], 16)
     max_level = int(rec[14:18], 16)
     return current_level, min_level, max_level
+
+
+def parse_standby_record(record: str) -> bool:
+    """Parse a 17-byte (34 hex char) 0e02b9 record into Stand-by enabled bool."""
+    rec = record.strip().lower()
+    if len(rec) != 34 or not rec.startswith(STANDBY_PREFIX) or not _HEX_RE.match(rec):
+        raise LasianProtocolError(f"Unexpected standby record: {record!r}")
+    val = int(rec[6:10], 16)
+    if val not in (0, 1):
+        raise LasianProtocolError(f"Unexpected standby value {val} in record: {record!r}")
+    return bool(val)
 
 
 def parse_status_record(hex_str: str) -> StoveStatus:
@@ -274,16 +298,17 @@ class Lasian2WCClient:
         current_c, min_c, max_c = parse_setpoint_record(rec)
         return status, current_c, min_c, max_c
 
-    async def async_read_telemetry(self) -> tuple[StoveStatus, float, int]:
-        """Read 0310 status, 0312005A setpoint, and 030E023F fan level in one connection."""
+    async def async_read_telemetry(self) -> tuple[StoveStatus, float, int, bool]:
+        """Read 0310, 0312005A, 030E023F, and 030E02B9 in one connection."""
         async with self._lock:
-            status_hex, sp_hex, fan_hex = await self._exchange(
-                [CMD_STATUS, CMD_READ_SETPOINT, CMD_READ_FAN]
+            status_hex, sp_hex, fan_hex, sb_hex = await self._exchange(
+                [CMD_STATUS, CMD_READ_SETPOINT, CMD_READ_FAN, CMD_READ_STANDBY]
             )
         status = parse_status_record(status_hex)
         current_c, _, _ = parse_setpoint_record(sp_hex)
         fan_level, _, _ = parse_fan_record(fan_hex)
-        return status, current_c, fan_level
+        standby_enabled = parse_standby_record(sb_hex)
+        return status, current_c, fan_level, standby_enabled
 
     async def async_set_setpoint(
         self,
@@ -418,6 +443,70 @@ class Lasian2WCClient:
                         previous_level=current_level,
                         target_level=target_level,
                         applied_level=applied_level,
+                        changed=True,
+                        attempts=attempt,
+                    )
+                except (LasianConnectionError, LasianProtocolError) as exc:
+                    last_error = exc
+                    if attempt >= max_attempts:
+                        break
+                    delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+                    await asyncio.sleep(delay)
+
+            assert last_error is not None
+            raise last_error
+
+    async def async_set_standby(
+        self,
+        enabled: bool,
+        *,
+        max_attempts: int = 3,
+        retry_delays: tuple[float, ...] = (5.0, 15.0),
+        step_delay: float = 1.5,
+    ) -> StandbyWriteResult:
+        """Read-modify-write Stand-by register 0E02B9 with readback verification."""
+        target = bool(enabled)
+        target_int = 1 if target else 0
+        target_hex = f"{target_int:04x}"
+
+        async with self._lock:
+            last_error: LasianError | None = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    (record,) = await self._exchange([CMD_READ_STANDBY])
+                    record = record.lower()
+                    current = parse_standby_record(record)
+
+                    if current == target:
+                        return StandbyWriteResult(
+                            previous=current,
+                            target=target,
+                            applied=current,
+                            changed=False,
+                            attempts=attempt,
+                        )
+
+                    await asyncio.sleep(step_delay)
+                    write_cmd = f"05{record[:6]}{target_hex}{record[10:]}"
+                    (echo_rec,) = await self._exchange([write_cmd])
+                    echo_val = parse_standby_record(echo_rec)
+                    if echo_val != target:
+                        raise LasianProtocolError(
+                            f"Standby write echo mismatch: expected {target}, got {echo_val}"
+                        )
+
+                    await asyncio.sleep(step_delay)
+                    (verify_rec,) = await self._exchange([CMD_READ_STANDBY])
+                    applied = parse_standby_record(verify_rec)
+                    if applied != target:
+                        raise LasianProtocolError(
+                            f"Standby readback mismatch: expected {target}, got {applied}"
+                        )
+
+                    return StandbyWriteResult(
+                        previous=current,
+                        target=target,
+                        applied=applied,
                         changed=True,
                         attempts=attempt,
                     )

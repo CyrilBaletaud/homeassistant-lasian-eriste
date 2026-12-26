@@ -10,7 +10,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import LasianRuntimeData, async_update_schedule_config, build_device_info
+from . import (
+    LasianRuntimeData,
+    async_apply_standby,
+    async_update_schedule_config,
+    build_device_info,
+)
 from .const import DOMAIN, SIGNAL_UPDATE
 
 
@@ -26,6 +31,7 @@ async def async_setup_entry(
             LasianScheduleSwitch(runtime_data),
             LasianPollingSwitch(runtime_data),
             LasianFanAutoSwitch(runtime_data),
+            LasianStandbySwitch(runtime_data),
         ]
     )
 
@@ -136,3 +142,37 @@ class LasianFanAutoSwitch(LasianBaseSwitch):
         self._runtime_data.fan_auto_enabled = False
         self._runtime_data.fan_auto_status = "disabled"
         await async_update_schedule_config(self.hass, self._runtime_data)
+
+
+class LasianStandbySwitch(LasianBaseSwitch):
+    """Switch toggling the stove Stand-by mode (register 030E02B9)."""
+
+    _attr_name = "Stand-by"
+    _attr_icon = "mdi:power-standby"
+
+    def __init__(self, runtime_data: LasianRuntimeData) -> None:
+        super().__init__(runtime_data)
+        self._attr_unique_id = f"{runtime_data.host}_{runtime_data.port}_standby"
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if Stand-by mode is enabled on the stove."""
+        return self._runtime_data.standby_enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable Stand-by mode (Modulation + Standby)."""
+        await async_apply_standby(
+            self.hass,
+            self._runtime_data,
+            True,
+            source="switch",
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable Stand-by mode (Modulation only)."""
+        await async_apply_standby(
+            self.hass,
+            self._runtime_data,
+            False,
+            source="switch",
+        )

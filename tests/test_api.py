@@ -47,11 +47,17 @@ api = _load_api_module()
 class Mock2WCServer:
     """In-memory mock of the Lasian Eriste 2WC port-80 TCP protocol."""
 
-    def __init__(self, initial_val: int = 206, initial_fan: int = 4) -> None:
+    def __init__(
+        self,
+        initial_val: int = 206,
+        initial_fan: int = 4,
+        initial_standby: int = 1,
+    ) -> None:
         self.firmware_hex = "110000523033303030303031"  # R03000001
         self.status_hex = "10000100640b0004060000be20000000012801"  # Veille, 100°C, 19.0°C, 06:00
         self.record = f"12005a{initial_val:04x}006401900001000100000000"
         self.fan_record = f"0e023f{initial_fan:04x}0000000700000001023f0007"
+        self.standby_record = f"0e02b9{initial_standby:04x}000000010000000102b90000"
         self.requests: list[list[str]] = []
         self.transient_errors_remaining = 0
         self._server: asyncio.AbstractServer | None = None
@@ -95,12 +101,17 @@ class Mock2WCServer:
                     out.append(self.record)
                 elif c == "030e023f":
                     out.append(self.fan_record)
+                elif c == "030e02b9":
+                    out.append(self.standby_record)
                 elif c.startswith("0512005a") and len(c) == 36:
                     self.record = c[2:]
                     out.append(self.record)
                 elif c.startswith("050e023f") and len(c) == 36:
                     self.fan_record = c[2:]
                     out.append(self.fan_record)
+                elif c.startswith("050e02b9") and len(c) == 36:
+                    self.standby_record = c[2:]
+                    out.append(self.standby_record)
                 else:
                     writer.write(b'["ERR","1","4"]')
                     await writer.drain()
@@ -147,16 +158,29 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_read_telemetry(self) -> None:
-        status, sp_c, fan_level = await self.client.async_read_telemetry()
+        status, sp_c, fan_level, standby = await self.client.async_read_telemetry()
         self.assertEqual(status.state_label, "Veille")
         self.assertEqual(status.flue_c, 100)
         self.assertAlmostEqual(status.ambient_c, 19.0)
         self.assertAlmostEqual(sp_c, 20.6)
         self.assertEqual(fan_level, 4)
+        self.assertTrue(standby)
         self.assertEqual(
             self.server.requests,
-            [["2WC", "3", "0310", "0312005A", "030E023F"]],
+            [["2WC", "4", "0310", "0312005A", "030E023F", "030E02B9"]],
         )
+
+    async def test_parse_standby_record(self) -> None:
+        self.assertTrue(
+            api.parse_standby_record("0e02b90001000000010000000102b90000")
+        )
+        self.assertFalse(
+            api.parse_standby_record("0e02b90000000000010000000102b90000")
+        )
+        with self.assertRaises(api.LasianProtocolError):
+            api.parse_standby_record("0e02b90002000000010000000102b90000")
+        with self.assertRaises(api.LasianProtocolError):
+            api.parse_standby_record("0e023f00040000000700000001023f0007")
 
     async def test_parse_fan_record(self) -> None:
         level, min_lvl, max_lvl = api.parse_fan_record(
@@ -291,6 +315,36 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
                     bad_level, retry_delays=(0.01, 0.01), step_delay=0.01
                 )
         self.assertEqual(self.server.requests, [])
+
+    async def test_set_standby_nominal_unchanged_and_retry(self) -> None:
+        res_off = await self.client.async_set_standby(
+            False, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res_off.changed)
+        self.assertTrue(res_off.previous)
+        self.assertFalse(res_off.applied)
+        self.assertEqual(
+            self.server.standby_record, "0e02b90000000000010000000102b90000"
+        )
+
+        self.server.requests.clear()
+        res_same = await self.client.async_set_standby(
+            False, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertFalse(res_same.changed)
+        self.assertFalse(res_same.applied)
+        self.assertEqual(self.server.requests, [["2WC", "1", "030E02B9"]])
+
+        self.server.transient_errors_remaining = 1
+        res_on = await self.client.async_set_standby(
+            True, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res_on.changed)
+        self.assertEqual(res_on.attempts, 2)
+        self.assertTrue(res_on.applied)
+        self.assertEqual(
+            self.server.standby_record, "0e02b90001000000010000000102b90000"
+        )
 
 
 if __name__ == "__main__":
