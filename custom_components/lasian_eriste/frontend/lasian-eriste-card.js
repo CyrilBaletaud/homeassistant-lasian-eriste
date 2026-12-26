@@ -1,6 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.2) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.3) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
+const CARD_VERSION = "0.4.3";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
@@ -906,50 +907,65 @@ class LasianEristeCard extends HTMLElement {
       }
     }
 
-    // Pass 1: use Home Assistant entity registry (hass.entities) filtered by platform.
+    // Pass 1: locate the stove device_id via hass.devices or the status sensor anchor,
+    // then gather all entity IDs linked to that device_id in hass.entities.
+    // Note: EntityRegistryDisplayEntry in hass.entities does NOT expose `.platform`.
     let pool = [];
     let trustedDevicePool = false;
+    const allKeys = Object.keys(states);
     const registry = this._hass && this._hass.entities;
+    const devices = this._hass && this._hass.devices;
+
+    const anchorSensor = allKeys.find((eid) => {
+      if (!eid.startsWith("sensor.")) return false;
+      const attrs = states[eid]?.attributes || {};
+      return attrs.state_code !== undefined && attrs.raw_hex !== undefined;
+    });
+
     if (registry && typeof registry === "object") {
-      const byDevice = new Map();
-      Object.values(registry).forEach((entry) => {
-        if (!entry || entry.platform !== "lasian_eriste" || !entry.entity_id) return;
-        if (!(entry.entity_id in states)) return;
-        const devId = entry.device_id || "__default__";
-        if (!byDevice.has(devId)) byDevice.set(devId, []);
-        byDevice.get(devId).push(entry.entity_id);
-      });
-      if (byDevice.size > 0) {
-        let chosen = null;
-        if (cfgPrefix) {
-          for (const eids of byDevice.values()) {
-            if (eids.some((eid) => eid.includes(cfgPrefix))) {
-              chosen = eids;
-              break;
-            }
+      let targetDeviceId = null;
+
+      if (anchorSensor && registry[anchorSensor]?.device_id) {
+        targetDeviceId = registry[anchorSensor].device_id;
+      }
+
+      if (!targetDeviceId && devices && typeof devices === "object") {
+        const devEntries = Object.entries(devices);
+        const matchedDev = devEntries.find(([, dev]) => {
+          if (!dev) return false;
+          const mfg = normalizeText(dev.manufacturer);
+          const model = normalizeText(dev.model);
+          const name = normalizeText(dev.name_by_user || dev.name);
+          if (cfgPrefix && !name.includes(normalizeText(cfgPrefix))) {
+            return false;
           }
+          return mfg.includes("lasian") || model === "eriste" || name.includes("lasian");
+        });
+        if (matchedDev) {
+          targetDeviceId = matchedDev[0];
         }
-        pool = chosen || byDevice.values().next().value;
-        trustedDevicePool = true;
+      }
+
+      if (targetDeviceId) {
+        pool = Object.entries(registry)
+          .filter(([eid, entry]) => entry && entry.device_id === targetDeviceId && eid in states)
+          .map(([eid]) => eid);
+        if (pool.length > 0) {
+          trustedDevicePool = true;
+        }
       }
     }
 
     // Pass 2: fallback via unique attribute signatures in hass.states.
-    const allKeys = Object.keys(states);
     if (pool.length === 0) {
-      const anchor = allKeys.find((eid) => {
-        if (!eid.startsWith("sensor.")) return false;
-        const attrs = states[eid]?.attributes || {};
-        return attrs.state_code !== undefined && attrs.raw_hex !== undefined;
-      });
       const anchorPrefix =
-        anchor && anchor.includes("_etat")
-          ? anchor.slice("sensor.".length, anchor.lastIndexOf("_etat"))
+        anchorSensor && anchorSensor.includes("_etat")
+          ? anchorSensor.slice("sensor.".length, anchorSensor.lastIndexOf("_etat"))
           : "";
       pool = allKeys.filter((eid) => {
         const norm = normalizeText(eid);
         return (
-          eid === anchor ||
+          eid === anchorSensor ||
           (anchorPrefix && norm.includes(anchorPrefix)) ||
           norm.includes("lasian")
         );
@@ -1116,7 +1132,7 @@ class LasianEristeCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${CARD_STYLES}</style>
-      <ha-card>
+      <ha-card data-version="${CARD_VERSION}">
         <div class="le-root">
           <div class="le-header">
             <div class="le-emblem" id="emblem">${FLAME_SVG}</div>
@@ -1637,3 +1653,5 @@ if (!window.customCards.some((c) => c.type === CARD_TAG)) {
     preview: true,
   });
 }
+
+console.info(`[lasian-eriste-card] v${CARD_VERSION}`);

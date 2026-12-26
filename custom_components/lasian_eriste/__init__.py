@@ -492,17 +492,28 @@ async def _async_register_lovelace_resource(hass: HomeAssistant) -> bool:
         and hasattr(resources, "async_create_item")
     ):
         try:
-            if getattr(resources, "loaded", True) is False and hasattr(resources, "async_load"):
+            if hasattr(resources, "async_get_info"):
+                await resources.async_get_info()
+            elif getattr(resources, "loaded", True) is False and hasattr(resources, "async_load"):
                 await resources.async_load()
-            for item in resources.async_items():
-                item_url = str(item.get("url", ""))
-                if item_url.startswith(base_url):
-                    if item_url != FRONTEND_CARD_URL and hasattr(resources, "async_update_item"):
-                        await resources.async_update_item(
-                            item["id"],
-                            {"res_type": "module", "url": FRONTEND_CARD_URL},
-                        )
-                    return True
+            matches = [
+                item
+                for item in resources.async_items()
+                if str(item.get("url", "")).startswith(base_url)
+            ]
+            if matches:
+                primary = matches[0]
+                if primary.get("url") != FRONTEND_CARD_URL and hasattr(
+                    resources, "async_update_item"
+                ):
+                    await resources.async_update_item(
+                        primary["id"],
+                        {"res_type": "module", "url": FRONTEND_CARD_URL},
+                    )
+                if hasattr(resources, "async_delete_item"):
+                    for duplicate in matches[1:]:
+                        await resources.async_delete_item(duplicate["id"])
+                return True
             await resources.async_create_item(
                 {"res_type": "module", "url": FRONTEND_CARD_URL}
             )
@@ -529,7 +540,7 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
                 StaticPathConfig(
                     FRONTEND_URL_BASE,
                     str(frontend_dir),
-                    cache_headers=True,
+                    cache_headers=False,
                 )
             ]
         )
