@@ -22,16 +22,16 @@ set_temperature:
 
 set_fan_level:
   name: Régler la ventilation interne
-  description: Envoie un nouveau palier de ventilation ambiante (V1–V6 ou Auto) au poêle Lasian Eriste (registre 030E023F).
+  description: Envoie un nouveau palier de ventilation ambiante (V0–V6 ou Auto) au poêle Lasian Eriste (registre 030E023F).
   fields:
     level:
       name: Palier de ventilation
-      description: Niveau souhaité (1 à 6 pour V1–V6, ou 7 pour Auto).
+      description: Niveau souhaité (0 à 6 pour V0–V6, ou 7 pour Auto).
       required: true
       example: 4
       selector:
         number:
-          min: 1
+          min: 0
           max: 7
           step: 1
     entry_id:

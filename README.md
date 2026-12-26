@@ -4,7 +4,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
 
 ## Fonctionnement (`v0.4.0`)
 
-- **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V1`–`V6` / `Auto`, pilules de mode et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
+- **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V0`–`V6` / `Auto` verrouillés en mode *Piloté par les fumées*, pilules de mode et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
 
 - **Programmation horaire locale (zéro écriture hors créneau) :** 3 créneaux réglables directement depuis le GUI Home Assistant (sauvegardés automatiquement dans la configuration de l'intégration) :
   - **Matin :** `time` (`06:00` par défaut) + `number` (`20,0 °C` par défaut)
@@ -14,7 +14,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   - Un seul lot groupé `["2WC","3","0310","0312005A","030E023F"]` toutes les **`60 s`** en chauffe / allumage / modulation / extinction, et toutes les **`5 min`** en veille / arrêt (`0`, `11`).
   - Désactivable d'un clic pour revenir à un mode 100 % zéro polling.
 - **Ventilation interne (`030E023F`) et asservissement fumées → `V` :**
-  - `select` **Ventilation** (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant.
+  - `select` **Ventilation** (`V0`, `V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant (verrouillé en lecture seule sur la carte quand *Asservissement* est actif).
   - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) — en `Modulation` (`6`), la carte mère reprend la main sur le ventilateur — avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`) :
     - `< 125 °C` → `V1`
     - `125 – 144 °C` → `V2`
@@ -26,7 +26,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   - `switch` **Programmation active** (mettre le planning en pause ou le réactiver)
   - `button` **Lire le poêle maintenant** (lecture ponctuelle `0310` + `0312005A` + `030E023F`)
   - Service `lasian_eriste.set_temperature` (`10,0 °C` à `40,0 °C` par pas de `0,1 °C`, avec relecture de vérification et jusqu'à 3 tentatives automatiques)
-  - Service `lasian_eriste.set_fan_level` (`1` à `6` pour `V1–V6`, ou `7` pour `Auto`, avec relecture de vérification)
+  - Service `lasian_eriste.set_fan_level` (`0` à `6` pour `V0–V6`, ou `7` pour `Auto`, avec relecture de vérification)
 - **5 capteurs passifs (`should_poll = False`) :**
   - *Dernière consigne appliquée*, *Prochain créneau*, *Température ambiante*, *Température fumées* (avec attributs de diagnostic `fan_auto_enabled`, `fan_auto_status`, `polling_enabled`, `poll_interval_s`), *État du poêle* (`Arrêt`, `Contrôle initial`, `Allumage`, `Stabilisation`, `Reprise allumage`, `Marche`, `Modulation`, `Extinction`, `Sécurité`, `Défaut`, `Veille`).
 

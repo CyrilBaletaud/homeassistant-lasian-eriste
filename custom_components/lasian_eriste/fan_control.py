@@ -9,7 +9,7 @@ from .const import (
     FAN_EMERGENCY_FLUE_C,
     FAN_HYSTERESIS_C,
     FAN_MAX_LEVEL,
-    FAN_MIN_LEVEL,
+    FAN_REGULATION_MIN_LEVEL,
     FAN_REGULATION_ACTIVE_STATES,
     FAN_UP_THRESHOLDS,
     POLL_IDLE_STATES,
@@ -42,14 +42,14 @@ def compute_target_fan_level(
     hysteresis_c: int = FAN_HYSTERESIS_C,
 ) -> int:
     """Compute target ventilation level (V1..V6) with downward hysteresis."""
-    raw_level = FAN_MIN_LEVEL
+    raw_level = FAN_REGULATION_MIN_LEVEL
     for threshold_c, level in thresholds:
         if flue_c >= threshold_c:
             raw_level = level
 
     if (
         current_level is None
-        or not (FAN_MIN_LEVEL <= current_level <= FAN_MAX_LEVEL)
+        or not (FAN_REGULATION_MIN_LEVEL <= current_level <= FAN_MAX_LEVEL)
     ):
         return raw_level
 
@@ -58,7 +58,7 @@ def compute_target_fan_level(
 
     threshold_by_level = {level: threshold_c for threshold_c, level in thresholds}
     level = current_level
-    while level > FAN_MIN_LEVEL:
+    while level > FAN_REGULATION_MIN_LEVEL:
         threshold_c = threshold_by_level.get(level)
         if threshold_c is None or flue_c > threshold_c - hysteresis_c:
             break

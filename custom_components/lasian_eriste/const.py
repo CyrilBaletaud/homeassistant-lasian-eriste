@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "lasian_eriste"
-INTEGRATION_VERSION = "0.4.3"
+INTEGRATION_VERSION = "0.4.4"
 
 FRONTEND_URL_BASE = "/lasian_eriste_frontend"
 FRONTEND_CARD_FILENAME = "lasian-eriste-card.js"
@@ -46,10 +46,12 @@ POWER_PREFIX = "0e016c"
 CMD_READ_FAN_VOLTAGE = "03120002"
 FAN_VOLTAGE_PREFIX = "120002"
 
-FAN_MIN_LEVEL = 1
+FAN_MIN_LEVEL = 0
+FAN_REGULATION_MIN_LEVEL = 1
 FAN_MAX_LEVEL = 6
 FAN_AUTO_LEVEL = 7
 FAN_LEVEL_TO_OPTION: dict[int, str] = {
+    0: "V0",
     1: "V1",
     2: "V2",
     3: "V3",
@@ -59,7 +61,7 @@ FAN_LEVEL_TO_OPTION: dict[int, str] = {
     7: "Auto",
 }
 FAN_OPTION_TO_LEVEL: dict[str, int] = {v: k for k, v in FAN_LEVEL_TO_OPTION.items()}
-FAN_SELECT_OPTIONS: tuple[str, ...] = ("V1", "V2", "V3", "V4", "V5", "V6", "Auto")
+FAN_SELECT_OPTIONS: tuple[str, ...] = ("V0", "V1", "V2", "V3", "V4", "V5", "V6", "Auto")
 
 POLL_INTERVAL_ACTIVE_S = 60
 POLL_INTERVAL_IDLE_S = 300

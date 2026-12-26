@@ -1,11 +1,11 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.3) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.4) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.4.3";
+const CARD_VERSION = "0.4.4";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
-const FAN_OPTIONS = ["V1", "V2", "V3", "V4", "V5", "V6", "Auto"];
+const FAN_OPTIONS = ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "Auto"];
 const FLUE_MIN = 60;
 const FLUE_MAX = 220;
 const FLUE_THRESHOLDS = [
@@ -486,9 +486,33 @@ ha-card {
   gap: 7px;
 }
 
+.le-fan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.le-fan-mode {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--le-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--le-border);
+  background: var(--le-surface);
+  white-space: nowrap;
+}
+
+.le-fan-mode.auto {
+  color: var(--le-amber);
+  background: color-mix(in srgb, var(--le-amber) 14%, transparent);
+  border-color: color-mix(in srgb, var(--le-amber) 42%, transparent);
+}
+
 .le-fan-row {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 5px;
   min-width: 0;
   box-sizing: border-box;
@@ -505,14 +529,14 @@ ha-card {
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
 }
 
-.le-fan-btn:hover {
+.le-fan-btn:hover:not(:disabled) {
   background: var(--le-surface-hover);
 }
 
-.le-fan-btn:active {
+.le-fan-btn:active:not(:disabled) {
   transform: scale(0.94);
 }
 
@@ -521,6 +545,17 @@ ha-card {
   color: #fff;
   border-color: transparent;
   box-shadow: 0 2px 8px color-mix(in srgb, var(--le-accent) 35%, transparent);
+}
+
+.le-fan-row.locked .le-fan-btn {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.le-fan-row.locked .le-fan-btn.active {
+  opacity: 1;
+  background: linear-gradient(135deg, var(--le-amber), var(--le-orange));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--le-amber) 35%, transparent);
 }
 
 .le-fan-btn.pending {
@@ -1185,7 +1220,10 @@ class LasianEristeCard extends HTMLElement {
           </div>
 
           <div class="le-fan-section">
-            <span class="le-label">Ventilation interne</span>
+            <div class="le-fan-head">
+              <span class="le-label">Ventilation interne</span>
+              <span class="le-fan-mode" id="fan-mode">Manuel</span>
+            </div>
             <div class="le-fan-row" id="fan-row">${fanButtonsHtml}</div>
           </div>
 
@@ -1231,6 +1269,8 @@ class LasianEristeCard extends HTMLElement {
       pollChip: q("#poll-chip"),
       flueCursor: q("#flue-cursor"),
       autoStatus: q("#auto-status"),
+      fanMode: q("#fan-mode"),
+      fanRow: q("#fan-row"),
       fanButtons: Array.from(this.shadowRoot.querySelectorAll(".le-fan-btn")),
       pillAuto: q("#pill-auto"),
       pillPolling: q("#pill-polling"),
@@ -1327,6 +1367,7 @@ class LasianEristeCard extends HTMLElement {
   _handleFanSelect(option) {
     if (!this._hass || !option) return;
     const ids = this._entityIds();
+    if (this._hass.states[ids.fanAuto]?.state === "on") return;
     this._pendingFan = option;
     this._render();
 
@@ -1466,7 +1507,12 @@ class LasianEristeCard extends HTMLElement {
     }
     els.autoStatus.textContent = `Asservissement : ${formatAutoStatus(flueAttrs.fan_auto_status)}`;
 
-    // Fan buttons
+    // Fan buttons (locked when auto-regulation is active)
+    const fanAutoOn = states[ids.fanAuto]?.state === "on";
+    els.fanRow.classList.toggle("locked", fanAutoOn);
+    els.fanMode.textContent = fanAutoOn ? "Piloté par les fumées" : "Manuel";
+    els.fanMode.classList.toggle("auto", fanAutoOn);
+
     const fanObj = states[ids.fan];
     const actualFan = isAvailable(fanObj) ? fanObj.state : null;
     if (this._pendingFan !== null && actualFan === this._pendingFan) {
@@ -1479,12 +1525,13 @@ class LasianEristeCard extends HTMLElement {
     const activeFan = this._pendingFan !== null ? this._pendingFan : actualFan;
     els.fanButtons.forEach((btn) => {
       const isSelected = btn.dataset.fan === activeFan;
+      btn.disabled = fanAutoOn;
       btn.classList.toggle("active", isSelected);
       btn.classList.toggle("pending", isSelected && this._pendingFan !== null);
     });
 
     // Mode pills
-    els.pillAuto.classList.toggle("active", states[ids.fanAuto]?.state === "on");
+    els.pillAuto.classList.toggle("active", fanAutoOn);
     els.pillPolling.classList.toggle("active", states[ids.polling]?.state === "on");
     els.pillSchedule.classList.toggle("active", states[ids.schedule]?.state === "on");
 

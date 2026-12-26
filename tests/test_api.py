@@ -277,7 +277,15 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.applied_level, 2)
 
     async def test_set_fan_level_rejects_out_of_bounds(self) -> None:
-        for bad_level in (0, 8, -1, True):
+        res_zero = await self.client.async_set_fan_level(
+            0, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res_zero.changed)
+        self.assertEqual(res_zero.applied_level, 0)
+        self.assertEqual(self.server.fan_record, "0e023f00000000000700000001023f0007")
+
+        self.server.requests.clear()
+        for bad_level in (-1, 8, True):
             with self.assertRaises(api.LasianValueError):
                 await self.client.async_set_fan_level(
                     bad_level, retry_delays=(0.01, 0.01), step_delay=0.01
