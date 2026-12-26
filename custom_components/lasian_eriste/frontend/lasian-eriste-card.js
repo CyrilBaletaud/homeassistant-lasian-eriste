@@ -1,4 +1,4 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.1) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.4.2) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
 const CARD_TAG = "lasian-eriste-card";
@@ -57,6 +57,7 @@ const CARD_STYLES = `
 }
 
 ha-card {
+  width: 100%;
   background: var(--le-bg);
   color: var(--le-text);
   border-radius: var(--ha-card-border-radius, 18px);
@@ -70,6 +71,8 @@ ha-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 /* Header */
@@ -248,8 +251,10 @@ ha-card {
 /* Temperature pair */
 .le-temps {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .le-temp-box {
@@ -482,11 +487,15 @@ ha-card {
 
 .le-fan-row {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 5px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .le-fan-btn {
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid var(--le-border);
   background: var(--le-surface);
   color: var(--le-text);
@@ -520,11 +529,15 @@ ha-card {
 /* Mode pills */
 .le-pills {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .le-pill {
+  min-width: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -538,7 +551,15 @@ ha-card {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.le-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .le-pill:hover {
@@ -721,15 +742,36 @@ function parseNumericState(stateObj) {
   return Number.isNaN(val) ? null : val;
 }
 
+function normalizeText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function entityLabel(eid, stateObj) {
+  const friendly =
+    stateObj && stateObj.attributes && stateObj.attributes.friendly_name
+      ? stateObj.attributes.friendly_name
+      : "";
+  return `${normalizeText(eid)} ${normalizeText(friendly)}`;
+}
+
 function detectPrefixFromHass(hass) {
-  if (!hass || !hass.states) return DEFAULT_PREFIX;
-  const match = Object.keys(hass.states).find(
-    (eid) => eid.startsWith("sensor.lasian_eriste_") && eid.endsWith("_etat_du_poele")
-  );
+  if (!hass || !hass.states) return "";
+  const match = Object.keys(hass.states).find((eid) => {
+    if (!eid.startsWith("sensor.")) return false;
+    const attrs = hass.states[eid]?.attributes || {};
+    if (attrs.state_code !== undefined && attrs.raw_hex !== undefined) return true;
+    return eid.startsWith("sensor.lasian_eriste_") && eid.endsWith("_etat_du_poele");
+  });
   if (match) {
-    return match.slice("sensor.".length, -"_etat_du_poele".length);
+    const suffix = "_etat_du_poele";
+    if (match.endsWith(suffix)) {
+      return match.slice("sensor.".length, -suffix.length);
+    }
   }
-  return DEFAULT_PREFIX;
+  return "";
 }
 
 function stateMode(stateLabel) {
@@ -794,10 +836,10 @@ class LasianEristeCard extends HTMLElement {
   }
 
   setConfig(config) {
-    const prefix = (config && config.prefix ? String(config.prefix) : DEFAULT_PREFIX).trim();
+    const prefix = config && config.prefix ? String(config.prefix).trim() : "";
     this._config = {
       title: config && config.title ? String(config.title) : "Lasian Eriste",
-      prefix: prefix || DEFAULT_PREFIX,
+      prefix,
       external_temp_entity:
         config && config.external_temp_entity ? String(config.external_temp_entity).trim() : "",
       show_schedule: Boolean(config && config.show_schedule),
@@ -824,15 +866,14 @@ class LasianEristeCard extends HTMLElement {
 
   getGridOptions() {
     return {
-      rows: this._scheduleOpen ? 7 : 5,
-      columns: 6,
-      min_rows: 4,
-      min_columns: 4,
+      columns: 12,
+      min_columns: 12,
+      rows: "auto",
+      min_rows: 5,
     };
   }
 
-  _entityIds() {
-    const p = this._config.prefix || DEFAULT_PREFIX;
+  _buildPrefixMap(p) {
     return {
       state: `sensor.${p}_etat_du_poele`,
       ambient: `sensor.${p}_temperature_ambiante`,
@@ -849,6 +890,193 @@ class LasianEristeCard extends HTMLElement {
         label: s.label,
         time: `time.${p}_heure_${s.key}`,
         temp: `number.${p}_consigne_${s.key}`,
+      })),
+    };
+  }
+
+  _entityIds() {
+    const states = (this._hass && this._hass.states) || {};
+    const cfgPrefix = (this._config.prefix || "").trim();
+
+    // Honor explicit prefix when it resolves to an actual entity in hass.states.
+    if (cfgPrefix) {
+      const explicit = this._buildPrefixMap(cfgPrefix);
+      if (states[explicit.state] || states[explicit.flue] || states[explicit.fan]) {
+        return explicit;
+      }
+    }
+
+    // Pass 1: use Home Assistant entity registry (hass.entities) filtered by platform.
+    let pool = [];
+    let trustedDevicePool = false;
+    const registry = this._hass && this._hass.entities;
+    if (registry && typeof registry === "object") {
+      const byDevice = new Map();
+      Object.values(registry).forEach((entry) => {
+        if (!entry || entry.platform !== "lasian_eriste" || !entry.entity_id) return;
+        if (!(entry.entity_id in states)) return;
+        const devId = entry.device_id || "__default__";
+        if (!byDevice.has(devId)) byDevice.set(devId, []);
+        byDevice.get(devId).push(entry.entity_id);
+      });
+      if (byDevice.size > 0) {
+        let chosen = null;
+        if (cfgPrefix) {
+          for (const eids of byDevice.values()) {
+            if (eids.some((eid) => eid.includes(cfgPrefix))) {
+              chosen = eids;
+              break;
+            }
+          }
+        }
+        pool = chosen || byDevice.values().next().value;
+        trustedDevicePool = true;
+      }
+    }
+
+    // Pass 2: fallback via unique attribute signatures in hass.states.
+    const allKeys = Object.keys(states);
+    if (pool.length === 0) {
+      const anchor = allKeys.find((eid) => {
+        if (!eid.startsWith("sensor.")) return false;
+        const attrs = states[eid]?.attributes || {};
+        return attrs.state_code !== undefined && attrs.raw_hex !== undefined;
+      });
+      const anchorPrefix =
+        anchor && anchor.includes("_etat")
+          ? anchor.slice("sensor.".length, anchor.lastIndexOf("_etat"))
+          : "";
+      pool = allKeys.filter((eid) => {
+        const norm = normalizeText(eid);
+        return (
+          eid === anchor ||
+          (anchorPrefix && norm.includes(anchorPrefix)) ||
+          norm.includes("lasian")
+        );
+      });
+    }
+
+    const byDomain = (domain) => pool.filter((eid) => eid.startsWith(`${domain}.`));
+    const sensors = byDomain("sensor");
+    const selects = byDomain("select");
+    const buttons = byDomain("button");
+    const switches = byDomain("switch");
+    const times = byDomain("time");
+    const numbers = byDomain("number");
+
+    const findMatch = (list, pred) => list.find((eid) => pred(eid, states[eid])) || "";
+
+    const stateEid =
+      findMatch(sensors, (_eid, st) => {
+        const attrs = st?.attributes || {};
+        return attrs.state_code !== undefined && attrs.raw_hex !== undefined;
+      }) ||
+      findMatch(sensors, (eid, st) => {
+        const lbl = entityLabel(eid, st);
+        return lbl.includes("etat du poele") || lbl.includes("etat_du_poele");
+      });
+
+    const flueEid =
+      findMatch(sensors, (_eid, st) => {
+        const attrs = st?.attributes || {};
+        return attrs.fan_auto_enabled !== undefined || attrs.poll_interval_s !== undefined;
+      }) || findMatch(sensors, (eid, st) => entityLabel(eid, st).includes("fumees"));
+
+    const setpointEid =
+      findMatch(sensors, (_eid, st) => {
+        const attrs = st?.attributes || {};
+        return attrs.schedule_enabled !== undefined && attrs.last_status !== undefined;
+      }) ||
+      findMatch(sensors, (eid, st) => {
+        const lbl = entityLabel(eid, st);
+        return lbl.includes("derniere consigne") || lbl.includes("derniere_consigne");
+      });
+
+    const nextEid =
+      findMatch(sensors, (_eid, st) => {
+        const attrs = st?.attributes || {};
+        return attrs.next_at !== undefined || attrs.slot_key !== undefined;
+      }) ||
+      findMatch(sensors, (eid, st) => {
+        const lbl = entityLabel(eid, st);
+        return (
+          lbl.includes("prochain creneau") ||
+          lbl.includes("prochain_creneau") ||
+          (typeof st?.state === "string" && st.state.includes("→"))
+        );
+      });
+
+    const ambientEid =
+      findMatch(sensors, (eid, st) => {
+        if (eid === flueEid || eid === setpointEid || eid === stateEid || eid === nextEid) {
+          return false;
+        }
+        return st?.attributes?.device_class === "temperature";
+      }) ||
+      findMatch(sensors, (eid, st) => entityLabel(eid, st).includes("ambiante"));
+
+    const fanEid =
+      (trustedDevicePool && selects.length === 1 ? selects[0] : "") ||
+      findMatch(selects, (eid, st) => entityLabel(eid, st).includes("ventilation")) ||
+      selects[0] ||
+      "";
+
+    const refreshEid =
+      (trustedDevicePool && buttons.length === 1 ? buttons[0] : "") ||
+      findMatch(buttons, (eid, st) => entityLabel(eid, st).includes("lire")) ||
+      buttons[0] ||
+      "";
+
+    const fanAutoEid = findMatch(switches, (eid, st) => {
+      const lbl = entityLabel(eid, st);
+      return lbl.includes("asservissement") || lbl.includes("fan_auto");
+    });
+    const pollingEid = findMatch(switches, (eid, st) => {
+      const lbl = entityLabel(eid, st);
+      return lbl.includes("suivi") || lbl.includes("polling");
+    });
+    const scheduleEid = findMatch(switches, (eid, st) => {
+      const lbl = entityLabel(eid, st);
+      return lbl.includes("programmation") || lbl.includes("schedule");
+    });
+
+    const slotAliases = {
+      matin: ["matin", "morning"],
+      soir: ["soir", "evening"],
+      nuit: ["nuit", "night"],
+    };
+    const resolvedSlots = SLOTS.map((s) => {
+      const aliases = slotAliases[s.key] || [s.key];
+      const matchSlot = (list) =>
+        findMatch(list, (eid, st) => {
+          const lbl = entityLabel(eid, st);
+          return aliases.some((a) => lbl.includes(a));
+        });
+      return {
+        key: s.key,
+        label: s.label,
+        time: matchSlot(times),
+        temp: matchSlot(numbers),
+      };
+    });
+
+    const fallback = this._buildPrefixMap(cfgPrefix || DEFAULT_PREFIX);
+    return {
+      state: stateEid || fallback.state,
+      ambient: ambientEid || fallback.ambient,
+      flue: flueEid || fallback.flue,
+      setpoint: setpointEid || fallback.setpoint,
+      next: nextEid || fallback.next,
+      fan: fanEid || fallback.fan,
+      fanAuto: fanAutoEid || fallback.fanAuto,
+      polling: pollingEid || fallback.polling,
+      schedule: scheduleEid || fallback.schedule,
+      refresh: refreshEid || fallback.refresh,
+      slots: resolvedSlots.map((s, idx) => ({
+        key: s.key,
+        label: s.label,
+        time: s.time || fallback.slots[idx].time,
+        temp: s.temp || fallback.slots[idx].temp,
       })),
     };
   }
@@ -1278,7 +1506,7 @@ class LasianEristeCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = {
       title: "Lasian Eriste",
-      prefix: DEFAULT_PREFIX,
+      prefix: "",
       external_temp_entity: "",
       show_schedule: false,
       ...(config || {}),
@@ -1332,9 +1560,9 @@ class LasianEristeCardEditor extends HTMLElement {
           <input type="text" id="ed-title" placeholder="Lasian Eriste">
         </label>
         <label>
-          <span>Préfixe des entités</span>
-          <input type="text" id="ed-prefix" placeholder="lasian_eriste_192_168_1_101">
-          <span class="hint">Correspond au début des IDs d'entités (ex. lasian_eriste_192_168_1_101).</span>
+          <span>Préfixe des entités (optionnel)</span>
+          <input type="text" id="ed-prefix" placeholder="Auto-détection">
+          <span class="hint">Laissez vide pour détecter automatiquement les entités Lasian Eriste.</span>
         </label>
         <label>
           <span>Sonde de température externe (optionnel)</span>
@@ -1356,7 +1584,7 @@ class LasianEristeCardEditor extends HTMLElement {
       const next = {
         ...this._config,
         title: this._titleEl.value.trim() || "Lasian Eriste",
-        prefix: this._prefixEl.value.trim() || DEFAULT_PREFIX,
+        prefix: this._prefixEl.value.trim(),
         external_temp_entity: this._extEl.value.trim(),
         show_schedule: Boolean(this._schedEl.checked),
       };
@@ -1383,7 +1611,7 @@ class LasianEristeCardEditor extends HTMLElement {
       this._titleEl.value = this._config.title || "";
     }
     if (this.shadowRoot.activeElement !== this._prefixEl) {
-      this._prefixEl.value = this._config.prefix || DEFAULT_PREFIX;
+      this._prefixEl.value = this._config.prefix || "";
     }
     if (this.shadowRoot.activeElement !== this._extEl) {
       this._extEl.value = this._config.external_temp_entity || "";
