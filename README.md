@@ -1,6 +1,12 @@
 # Lasian Eriste — Intégration Home Assistant locale (`2WC`)
 
+[![Validate](https://github.com/CyrilBaletaud/homeassistant-lasian-eriste/actions/workflows/validate.yaml/badge.svg)](https://github.com/CyrilBaletaud/homeassistant-lasian-eriste/actions/workflows/validate.yaml)
+
 Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, conçue pour **Home Assistant Green** afin de remplacer le programmateur 24h cloud et piloter la ventilation interne selon la température des fumées tout en laissant la priorité à la télécommande radio sur la consigne de température.
+
+<p align="center">
+  <img src="docs/lasian-eriste-card.png" alt="Carte Lovelace Lasian Eriste" width="460">
+</p>
 
 ## Fonctionnement (`v0.5.0`)
 
