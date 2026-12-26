@@ -1,20 +1,32 @@
 # Lasian Eriste — Intégration Home Assistant locale (`2WC`)
 
-Intégration **Home Assistant** 100 % locale (sans cloud, **zéro polling automatique**) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, conçue pour **Home Assistant Green** afin de remplacer le programmateur 24h cloud tout en laissant la priorité à la télécommande radio.
+Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, conçue pour **Home Assistant Green** afin de remplacer le programmateur 24h cloud et piloter la ventilation interne selon la température des fumées tout en laissant la priorité à la télécommande radio sur la consigne de température.
 
-## Fonctionnement (`v0.2.0`)
+## Fonctionnement (`v0.3.0`)
 
-- **Aucun polling périodique :** le module Wi-Fi (`192.168.1.101:80`) n'est sollicité qu'à l'ajout initial, aux heures programmées, ou lors d'un appui sur le bouton *Lire le poêle maintenant*.
-- **3 créneaux réglables directement depuis le GUI Home Assistant** (sauvegardés automatiquement dans la configuration de l'intégration) :
+- **Programmation horaire locale (zéro écriture hors créneau) :** 3 créneaux réglables directement depuis le GUI Home Assistant (sauvegardés automatiquement dans la configuration de l'intégration) :
   - **Matin :** `time` (`06:00` par défaut) + `number` (`20,0 °C` par défaut)
   - **Soir :** `time` (`17:00` par défaut) + `number` (`21,0 °C` par défaut)
   - **Nuit :** `time` (`21:00` par défaut) + `number` (`18,0 °C` par défaut)
-- **Contrôles supplémentaires :**
+- **Suivi adaptatif en lecture seule (`switch` *Suivi temps réel*, activé par défaut) :**
+  - Un seul lot groupé `["2WC","3","0310","0312005A","030E023F"]` toutes les **`60 s`** en chauffe / allumage / modulation / extinction, et toutes les **`5 min`** en veille / arrêt (`0`, `11`).
+  - Désactivable d'un clic pour revenir à un mode 100 % zéro polling.
+- **Ventilation interne (`030E023F`) et asservissement fumées → `V` :**
+  - `select` **Ventilation** (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant.
+  - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) et `Modulation` (`6`), avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`) :
+    - `< 125 °C` → `V1`
+    - `125 – 144 °C` → `V2`
+    - `145 – 159 °C` → `V3`
+    - `160 – 174 °C` → `V4`
+    - `175 – 189 °C` → `V5`
+    - `≥ 190 °C` → `V6`
+- **Autres contrôles et services :**
   - `switch` **Programmation active** (mettre le planning en pause ou le réactiver)
-  - `button` **Lire le poêle maintenant** (lecture ponctuelle `0310` + `0312005A`)
-  - Service `lasian_eriste.set_temperature` (`10,0 °C` à `40,0 °C` par pas de `0,1 °C`, avec relecture de vérification et jusqu'à 3 tentatives automatiques en cas de timeout série `["ERR","1","4"]`)
-- **4 capteurs passifs (`should_poll = False`) :**
-  - *Dernière consigne appliquée*, *Prochain créneau*, *Température ambiante*, *État du poêle* (`Arrêt`, `Marche`, `Modulation`, `Extinction`, `Veille`).
+  - `button` **Lire le poêle maintenant** (lecture ponctuelle `0310` + `0312005A` + `030E023F`)
+  - Service `lasian_eriste.set_temperature` (`10,0 °C` à `40,0 °C` par pas de `0,1 °C`, avec relecture de vérification et jusqu'à 3 tentatives automatiques)
+  - Service `lasian_eriste.set_fan_level` (`1` à `6` pour `V1–V6`, ou `7` pour `Auto`, avec relecture de vérification)
+- **5 capteurs passifs (`should_poll = False`) :**
+  - *Dernière consigne appliquée*, *Prochain créneau*, *Température ambiante*, *Température fumées* (avec attributs de diagnostic `fan_auto_enabled`, `fan_auto_status`, `polling_enabled`, `poll_interval_s`), *État du poêle* (`Arrêt`, `Contrôle initial`, `Allumage`, `Stabilisation`, `Reprise allumage`, `Marche`, `Modulation`, `Extinction`, `Sécurité`, `Défaut`, `Veille`).
 
 > **Conseil réseau :** bloquez l'accès Internet (WAN) du module Wi-Fi sur votre routeur/box afin d'éviter que le cloud TiEmme ne ré-écrase vos consignes locales. La télécommande radio du poêle reste pleinement opérationnelle.  
 > Si vous faisiez tourner le script PC de test (`scripts/local_scheduler.py` dans `screen`), pensez à l'arrêter avant d'activer la programmation sur votre Home Assistant Green.
@@ -38,16 +50,20 @@ Dans un tableau de bord Home Assistant (**Modifier le tableau de bord → Ajoute
 type: vertical-stack
 cards:
   - type: entities
-    title: Poêle Lasian Eriste — État (à la demande)
+    title: Poêle Lasian Eriste — État & Ventilation
     show_header_toggle: false
     entities:
       - entity: sensor.lasian_eriste_192_168_1_101_etat_du_poele
       - entity: sensor.lasian_eriste_192_168_1_101_temperature_ambiante
+      - entity: sensor.lasian_eriste_192_168_1_101_temperature_fumees
       - entity: sensor.lasian_eriste_192_168_1_101_derniere_consigne_appliquee
       - entity: sensor.lasian_eriste_192_168_1_101_prochain_creneau
+      - entity: select.lasian_eriste_192_168_1_101_ventilation
+      - entity: switch.lasian_eriste_192_168_1_101_suivi_temps_reel
+      - entity: switch.lasian_eriste_192_168_1_101_asservissement_ventilation
       - entity: button.lasian_eriste_192_168_1_101_lire_le_poele_maintenant
   - type: entities
-    title: Programmation horaire (zéro polling)
+    title: Programmation horaire (température)
     show_header_toggle: false
     entities:
       - entity: switch.lasian_eriste_192_168_1_101_programmation_active

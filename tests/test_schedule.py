@@ -87,6 +87,16 @@ class TestScheduleHelpers(unittest.TestCase):
             },
         )
 
+        serialized_full = sched.slots_to_options(
+            True,
+            custom,
+            polling_enabled=True,
+            fan_auto_enabled=True,
+        )
+        self.assertTrue(serialized_full["enable_schedule"])
+        self.assertTrue(serialized_full["enable_polling"])
+        self.assertTrue(serialized_full["enable_fan_auto"])
+
     def test_compute_next_slot_transitions(self) -> None:
         slots = sched.build_slots_from_options({})
 

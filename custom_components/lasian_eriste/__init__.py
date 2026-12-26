@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -16,21 +17,30 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from .api import Lasian2WCClient, LasianError, StoveStatus, parse_status_record
 from .const import (
     ATTR_ENTRY_ID,
+    ATTR_FAN_LEVEL,
     ATTR_TEMPERATURE,
+    CONF_ENABLE_FAN_AUTO,
+    CONF_ENABLE_POLLING,
     CONF_ENABLE_SCHEDULE,
     DEFAULT_PORT,
     DOMAIN,
+    FAN_AUTO_LEVEL,
+    FAN_LEVEL_TO_OPTION,
+    FAN_MIN_LEVEL,
     MAX_TEMP,
     MIN_TEMP,
+    POLL_INTERVAL_IDLE_S,
+    SERVICE_SET_FAN_LEVEL,
     SERVICE_SET_TEMPERATURE,
     SIGNAL_UPDATE,
 )
+from .fan_control import compute_poll_interval, decide_fan_level
 from .schedule import ScheduleSlot, build_slots_from_options, slots_to_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,6 +49,7 @@ PLATFORMS: tuple[Platform, ...] = (
     Platform.SENSOR,
     Platform.TIME,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SWITCH,
     Platform.BUTTON,
 )
@@ -48,6 +59,16 @@ SERVICE_SET_TEMPERATURE_SCHEMA = vol.Schema(
         vol.Required(ATTR_TEMPERATURE): vol.All(
             vol.Coerce(float),
             vol.Range(min=MIN_TEMP, max=MAX_TEMP),
+        ),
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
+    }
+)
+
+SERVICE_SET_FAN_LEVEL_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_FAN_LEVEL): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=FAN_MIN_LEVEL, max=FAN_AUTO_LEVEL),
         ),
         vol.Optional(ATTR_ENTRY_ID): cv.string,
     }
@@ -66,9 +87,18 @@ class LasianRuntimeData:
     firmware: str | None
     schedule_enabled: bool
     slots: dict[str, ScheduleSlot]
+    polling_enabled: bool = True
+    fan_auto_enabled: bool = False
     last_setpoint_c: float | None = None
     ambient_c: float | None = None
+    flue_c: int | None = None
+    fan_level: int | None = None
     stove_status: StoveStatus | None = None
+    fan_auto_status: str = "idle"
+    last_fan_change_mono: float | None = None
+    poll_interval_s: int = POLL_INTERVAL_IDLE_S
+    poll_unsub: Callable[[], None] | None = None
+    unloaded: bool = False
     last_updated_at: str | None = None
     last_source: str | None = None
     last_status: str = "idle"
@@ -133,17 +163,101 @@ def arm_schedule_timers(hass: HomeAssistant, runtime_data: LasianRuntimeData) ->
         runtime_data.unsubscribers.append(unsub)
 
 
-async def async_update_schedule_config(
+def arm_polling_timer(
+    hass: HomeAssistant,
+    runtime_data: LasianRuntimeData,
+    *,
+    delay_s: int | None = None,
+) -> None:
+    """Cancel any pending poll timer and re-arm adaptive read-only polling."""
+    if runtime_data.poll_unsub is not None:
+        runtime_data.poll_unsub()
+        runtime_data.poll_unsub = None
+
+    if runtime_data.unloaded or not runtime_data.polling_enabled:
+        return
+
+    state_code = (
+        runtime_data.stove_status.state_code
+        if runtime_data.stove_status is not None
+        else None
+    )
+    delay = delay_s if delay_s is not None else compute_poll_interval(state_code)
+    runtime_data.poll_interval_s = delay
+
+    @callback
+    def _poll_callback(_now: Any) -> None:
+        runtime_data.poll_unsub = None
+        if runtime_data.unloaded or not runtime_data.polling_enabled:
+            return
+        hass.async_create_task(_async_poll_cycle(hass, runtime_data))
+
+    runtime_data.poll_unsub = async_call_later(hass, delay, _poll_callback)
+
+
+async def _async_poll_cycle(
     hass: HomeAssistant,
     runtime_data: LasianRuntimeData,
 ) -> None:
-    """Persist schedule slots/enabled state in entry options, re-arm timers, notify UI."""
+    """Execute one adaptive read-only telemetry poll and optional fan regulation."""
+    if runtime_data.unloaded or not runtime_data.polling_enabled:
+        return
+
+    ok = await async_refresh_status(
+        hass,
+        runtime_data,
+        source="poll",
+        raise_on_error=False,
+    )
+
+    if (
+        ok
+        and not runtime_data.unloaded
+        and runtime_data.fan_auto_enabled
+        and runtime_data.stove_status is not None
+    ):
+        decision = decide_fan_level(
+            runtime_data.stove_status.state_code,
+            runtime_data.stove_status.flue_c,
+            runtime_data.fan_level,
+            runtime_data.last_fan_change_mono,
+            time.monotonic(),
+        )
+        runtime_data.fan_auto_status = f"{decision.action}: {decision.reason}"
+        if decision.action == "apply" and decision.target_level is not None:
+            await async_apply_fan_level(
+                hass,
+                runtime_data,
+                decision.target_level,
+                source="fan_auto",
+                raise_on_error=False,
+            )
+        else:
+            async_dispatcher_send(
+                hass,
+                SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
+            )
+
+    if not runtime_data.unloaded and runtime_data.polling_enabled:
+        arm_polling_timer(hass, runtime_data)
+
+
+async def async_update_schedule_config(
+    hass: HomeAssistant,
+    runtime_data: LasianRuntimeData,
+    *,
+    poll_delay_s: int | None = None,
+) -> None:
+    """Persist schedule/polling/fan options, re-arm timers, and notify UI."""
     options = slots_to_options(
         runtime_data.schedule_enabled,
         list(runtime_data.slots.values()),
+        polling_enabled=runtime_data.polling_enabled,
+        fan_auto_enabled=runtime_data.fan_auto_enabled,
     )
     hass.config_entries.async_update_entry(runtime_data.entry, options=options)
     arm_schedule_timers(hass, runtime_data)
+    arm_polling_timer(hass, runtime_data, delay_s=poll_delay_s)
     async_dispatcher_send(
         hass,
         SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
@@ -198,18 +312,23 @@ async def async_refresh_status(
     runtime_data: LasianRuntimeData,
     *,
     source: str = "manual_refresh",
-) -> None:
-    """Read 0310 + 0312005A once on demand and update passive telemetry sensors."""
+    raise_on_error: bool = True,
+) -> bool:
+    """Read 0310 + 0312005A + 030E023F in one batch and update telemetry sensors."""
     try:
-        status, setpoint_c, _, _ = await runtime_data.client.async_read_status_and_setpoint()
+        status, setpoint_c, fan_level = await runtime_data.client.async_read_telemetry()
         runtime_data.stove_status = status
         runtime_data.ambient_c = status.ambient_c
+        runtime_data.flue_c = status.flue_c
+        runtime_data.fan_level = fan_level
         runtime_data.last_setpoint_c = setpoint_c
         runtime_data.last_updated_at = dt_util.utcnow().isoformat()
         runtime_data.last_source = source
+        fan_label = FAN_LEVEL_TO_OPTION.get(fan_level, str(fan_level))
         runtime_data.last_status = (
-            f"refreshed ({status.state_label}, ambiante={status.ambient_c:.1f} °C, "
-            f"consigne={setpoint_c:.1f} °C)"
+            f"refreshed ({status.state_label}, fumées={status.flue_c} °C, "
+            f"ambiante={status.ambient_c:.1f} °C, consigne={setpoint_c:.1f} °C, "
+            f"ventilation={fan_label})"
         )
         _LOGGER.info(
             "Lasian Eriste (%s) [%s]: %s",
@@ -217,6 +336,7 @@ async def async_refresh_status(
             source,
             runtime_data.last_status,
         )
+        return True
     except LasianError as err:
         runtime_data.last_updated_at = dt_util.utcnow().isoformat()
         runtime_data.last_source = source
@@ -226,7 +346,9 @@ async def async_refresh_status(
             runtime_data.host,
             err,
         )
-        raise HomeAssistantError(str(err)) from err
+        if raise_on_error:
+            raise HomeAssistantError(str(err)) from err
+        return False
     finally:
         async_dispatcher_send(
             hass,
@@ -234,47 +356,123 @@ async def async_refresh_status(
         )
 
 
+async def async_apply_fan_level(
+    hass: HomeAssistant,
+    runtime_data: LasianRuntimeData,
+    level: int,
+    *,
+    source: str,
+    raise_on_error: bool = True,
+) -> None:
+    """Apply a target room ventilation level (030E023F) and notify entities."""
+    try:
+        result = await runtime_data.client.async_set_fan_level(level)
+        runtime_data.fan_level = result.applied_level
+        runtime_data.last_updated_at = dt_util.utcnow().isoformat()
+        runtime_data.last_source = source
+        prev_label = FAN_LEVEL_TO_OPTION.get(result.previous_level, str(result.previous_level))
+        applied_label = FAN_LEVEL_TO_OPTION.get(result.applied_level, str(result.applied_level))
+        if result.changed:
+            runtime_data.last_fan_change_mono = time.monotonic()
+            runtime_data.last_status = (
+                f"fan applied ({prev_label} -> {applied_label}, attempts={result.attempts})"
+            )
+            if source == "fan_auto":
+                runtime_data.fan_auto_status = f"applied: {prev_label} -> {applied_label}"
+        else:
+            runtime_data.last_status = f"fan unchanged ({applied_label})"
+            if source == "fan_auto":
+                runtime_data.fan_auto_status = f"unchanged: {applied_label}"
+        _LOGGER.info(
+            "Lasian Eriste (%s) [%s]: %s",
+            runtime_data.host,
+            source,
+            runtime_data.last_status,
+        )
+    except LasianError as err:
+        runtime_data.last_updated_at = dt_util.utcnow().isoformat()
+        runtime_data.last_source = source
+        runtime_data.last_status = f"fan error: {err}"
+        if source == "fan_auto":
+            runtime_data.fan_auto_status = f"error: {err}"
+        _LOGGER.error(
+            "Failed setting Lasian Eriste (%s) fan level to %s [%s]: %s",
+            runtime_data.host,
+            level,
+            source,
+            err,
+        )
+        if raise_on_error:
+            raise HomeAssistantError(str(err)) from err
+    finally:
+        async_dispatcher_send(
+            hass,
+            SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
+        )
+
+
+def _resolve_service_targets(
+    hass: HomeAssistant,
+    target_entry_id: str | None,
+) -> list[LasianRuntimeData]:
+    """Return configured runtime entries targeted by a domain service call."""
+    entries: dict[str, LasianRuntimeData] = hass.data.get(DOMAIN, {})
+    if not entries:
+        raise HomeAssistantError("No Lasian Eriste device configured")
+    if target_entry_id is not None:
+        runtime_data = entries.get(target_entry_id)
+        if runtime_data is None:
+            raise HomeAssistantError(f"Unknown entry_id: {target_entry_id}")
+        return [runtime_data]
+    return list(entries.values())
+
+
 def _register_services(hass: HomeAssistant) -> None:
     """Register domain-level services once."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_TEMPERATURE):
-        return
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_TEMPERATURE):
+        async def handle_set_temperature(call: ServiceCall) -> None:
+            temperature = float(call.data[ATTR_TEMPERATURE])
+            targets = _resolve_service_targets(hass, call.data.get(ATTR_ENTRY_ID))
+            for runtime_data in targets:
+                try:
+                    await async_apply_setpoint(
+                        hass,
+                        runtime_data,
+                        temperature,
+                        source="service",
+                    )
+                except LasianError as err:
+                    raise HomeAssistantError(str(err)) from err
 
-    async def handle_set_temperature(call: ServiceCall) -> None:
-        temperature = float(call.data[ATTR_TEMPERATURE])
-        target_entry_id: str | None = call.data.get(ATTR_ENTRY_ID)
-        entries: dict[str, LasianRuntimeData] = hass.data.get(DOMAIN, {})
-        if not entries:
-            raise HomeAssistantError("No Lasian Eriste device configured")
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            handle_set_temperature,
+            schema=SERVICE_SET_TEMPERATURE_SCHEMA,
+        )
 
-        if target_entry_id is not None:
-            runtime_data = entries.get(target_entry_id)
-            if runtime_data is None:
-                raise HomeAssistantError(f"Unknown entry_id: {target_entry_id}")
-            targets = [runtime_data]
-        else:
-            targets = list(entries.values())
-
-        for runtime_data in targets:
-            try:
-                await async_apply_setpoint(
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_FAN_LEVEL):
+        async def handle_set_fan_level(call: ServiceCall) -> None:
+            level = int(call.data[ATTR_FAN_LEVEL])
+            targets = _resolve_service_targets(hass, call.data.get(ATTR_ENTRY_ID))
+            for runtime_data in targets:
+                await async_apply_fan_level(
                     hass,
                     runtime_data,
-                    temperature,
+                    level,
                     source="service",
                 )
-            except LasianError as err:
-                raise HomeAssistantError(str(err)) from err
 
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        handle_set_temperature,
-        schema=SERVICE_SET_TEMPERATURE_SCHEMA,
-    )
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_FAN_LEVEL,
+            handle_set_fan_level,
+            schema=SERVICE_SET_FAN_LEVEL_SCHEMA,
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Lasian Eriste from a config entry without automatic polling."""
+    """Set up Lasian Eriste from a config entry."""
     host: str = entry.data[CONF_HOST]
     port: int = entry.data.get(CONF_PORT, DEFAULT_PORT)
     schedule_enabled: bool = bool(
@@ -283,9 +481,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.data.get(CONF_ENABLE_SCHEDULE, True),
         )
     )
+    polling_enabled: bool = bool(entry.options.get(CONF_ENABLE_POLLING, True))
+    fan_auto_enabled: bool = bool(entry.options.get(CONF_ENABLE_FAN_AUTO, False))
     firmware: str | None = entry.data.get("firmware")
     initial_setpoint: float | None = entry.data.get("initial_setpoint")
     initial_ambient: float | None = entry.data.get("initial_ambient")
+    initial_flue: int | None = entry.data.get("initial_flue")
+    initial_fan_level: int | None = entry.data.get("initial_fan_level")
 
     initial_status: StoveStatus | None = None
     raw_status_hex: str | None = entry.data.get("initial_status_hex")
@@ -308,24 +510,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         firmware=firmware,
         schedule_enabled=schedule_enabled,
         slots=slots,
+        polling_enabled=polling_enabled,
+        fan_auto_enabled=fan_auto_enabled,
         last_setpoint_c=initial_setpoint,
         ambient_c=initial_status.ambient_c if initial_status else initial_ambient,
+        flue_c=initial_status.flue_c if initial_status else initial_flue,
+        fan_level=initial_fan_level,
         stove_status=initial_status,
         last_source="initial_probe" if initial_setpoint is not None else None,
-        last_status="ready (zero polling)" if initial_setpoint is not None else "idle",
+        last_status="ready" if initial_setpoint is not None else "idle",
     )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime_data
     arm_schedule_timers(hass, runtime_data)
+    arm_polling_timer(hass, runtime_data)
     _register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry and clean up scheduled callbacks."""
+    """Unload a config entry and clean up scheduled and polling callbacks."""
     runtime_data: LasianRuntimeData | None = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if runtime_data is not None:
+        runtime_data.unloaded = True
+        if runtime_data.poll_unsub is not None:
+            runtime_data.poll_unsub()
+            runtime_data.poll_unsub = None
         for unsub in runtime_data.unsubscribers:
             unsub()
         runtime_data.unsubscribers.clear()
@@ -338,5 +549,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.data.pop(DOMAIN, None)
             if hass.services.has_service(DOMAIN, SERVICE_SET_TEMPERATURE):
                 hass.services.async_remove(DOMAIN, SERVICE_SET_TEMPERATURE)
+            if hass.services.has_service(DOMAIN, SERVICE_SET_FAN_LEVEL):
+                hass.services.async_remove(DOMAIN, SERVICE_SET_FAN_LEVEL)
 
     return unload_ok

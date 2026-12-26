@@ -47,10 +47,11 @@ api = _load_api_module()
 class Mock2WCServer:
     """In-memory mock of the Lasian Eriste 2WC port-80 TCP protocol."""
 
-    def __init__(self, initial_val: int = 206) -> None:
+    def __init__(self, initial_val: int = 206, initial_fan: int = 4) -> None:
         self.firmware_hex = "110000523033303030303031"  # R03000001
         self.status_hex = "10000100640b0004060000be20000000012801"  # Veille, 100°C, 19.0°C, 06:00
         self.record = f"12005a{initial_val:04x}006401900001000100000000"
+        self.fan_record = f"0e023f{initial_fan:04x}0000000700000001023f0007"
         self.requests: list[list[str]] = []
         self.transient_errors_remaining = 0
         self._server: asyncio.AbstractServer | None = None
@@ -92,9 +93,14 @@ class Mock2WCServer:
                     out.append(self.firmware_hex)
                 elif c == "0312005a":
                     out.append(self.record)
+                elif c == "030e023f":
+                    out.append(self.fan_record)
                 elif c.startswith("0512005a") and len(c) == 36:
                     self.record = c[2:]
                     out.append(self.record)
+                elif c.startswith("050e023f") and len(c) == 36:
+                    self.fan_record = c[2:]
+                    out.append(self.fan_record)
                 else:
                     writer.write(b'["ERR","1","4"]')
                     await writer.drain()
@@ -134,9 +140,31 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(probe.status.flue_c, 100)
         self.assertAlmostEqual(probe.status.ambient_c, 19.0)
         self.assertEqual(probe.status.stove_clock, "06:00")
+        self.assertEqual(probe.fan_level, 4)
         self.assertEqual(
-            self.server.requests, [["2WC", "3", "0311", "0310", "0312005A"]]
+            self.server.requests,
+            [["2WC", "4", "0311", "0310", "0312005A", "030E023F"]],
         )
+
+    async def test_read_telemetry(self) -> None:
+        status, sp_c, fan_level = await self.client.async_read_telemetry()
+        self.assertEqual(status.state_label, "Veille")
+        self.assertEqual(status.flue_c, 100)
+        self.assertAlmostEqual(status.ambient_c, 19.0)
+        self.assertAlmostEqual(sp_c, 20.6)
+        self.assertEqual(fan_level, 4)
+        self.assertEqual(
+            self.server.requests,
+            [["2WC", "3", "0310", "0312005A", "030E023F"]],
+        )
+
+    async def test_parse_fan_record(self) -> None:
+        level, min_lvl, max_lvl = api.parse_fan_record(
+            "0e023f00040000000700000001023f0007"
+        )
+        self.assertEqual((level, min_lvl, max_lvl), (4, 0, 7))
+        with self.assertRaises(api.LasianProtocolError):
+            api.parse_fan_record("12005a00c8006401900001000100000000")
 
     async def test_read_status_and_setpoint(self) -> None:
         status, sp_c, min_c, max_c = await self.client.async_read_status_and_setpoint()
@@ -212,6 +240,47 @@ class TestLasian2WCClient(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(api.LasianValueError):
                 await self.client.async_set_setpoint(
                     bad_temp, retry_delays=(0.01, 0.01), step_delay=0.01
+                )
+        self.assertEqual(self.server.requests, [])
+
+    async def test_set_fan_level_nominal_and_unchanged(self) -> None:
+        res = await self.client.async_set_fan_level(
+            6, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res.changed)
+        self.assertEqual(res.previous_level, 4)
+        self.assertEqual(res.applied_level, 6)
+        self.assertEqual(self.server.fan_record, "0e023f00060000000700000001023f0007")
+
+        write_cmds = [
+            req[2]
+            for req in self.server.requests
+            if len(req) == 3 and req[2].startswith("05")
+        ]
+        self.assertEqual(write_cmds, ["050e023f00060000000700000001023f0007"])
+
+        self.server.requests.clear()
+        res_same = await self.client.async_set_fan_level(
+            6, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertFalse(res_same.changed)
+        self.assertEqual(res_same.applied_level, 6)
+        self.assertEqual(self.server.requests, [["2WC", "1", "030E023F"]])
+
+    async def test_set_fan_level_retries_on_transient_err_1_4(self) -> None:
+        self.server.transient_errors_remaining = 1
+        res = await self.client.async_set_fan_level(
+            2, retry_delays=(0.01, 0.01), step_delay=0.01
+        )
+        self.assertTrue(res.changed)
+        self.assertEqual(res.attempts, 2)
+        self.assertEqual(res.applied_level, 2)
+
+    async def test_set_fan_level_rejects_out_of_bounds(self) -> None:
+        for bad_level in (0, 8, -1, True):
+            with self.assertRaises(api.LasianValueError):
+                await self.client.async_set_fan_level(
+                    bad_level, retry_delays=(0.01, 0.01), step_delay=0.01
                 )
         self.assertEqual(self.server.requests, [])
 

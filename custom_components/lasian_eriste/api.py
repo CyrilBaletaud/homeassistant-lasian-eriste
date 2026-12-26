@@ -9,10 +9,14 @@ import re
 
 from .const import (
     CMD_FIRMWARE,
+    CMD_READ_FAN,
     CMD_READ_SETPOINT,
     CMD_STATUS,
     DEFAULT_PORT,
     DEFAULT_TIMEOUT,
+    FAN_AUTO_LEVEL,
+    FAN_MIN_LEVEL,
+    FAN_PREFIX,
     MAX_TEMP,
     MIN_TEMP,
     SETPOINT_PREFIX,
@@ -53,7 +57,7 @@ class StoveStatus:
 
 @dataclass(slots=True, frozen=True)
 class DeviceProbeResult:
-    """Result of probing firmware, status, and setpoint from the module."""
+    """Result of probing firmware, status, setpoint, and fan level from the module."""
 
     firmware: str
     setpoint_c: float
@@ -61,6 +65,7 @@ class DeviceProbeResult:
     max_c: float
     raw_record: str
     status: StoveStatus | None = None
+    fan_level: int | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -70,6 +75,17 @@ class SetpointWriteResult:
     previous_c: float
     target_c: float
     applied_c: float
+    changed: bool
+    attempts: int
+
+
+@dataclass(slots=True, frozen=True)
+class FanWriteResult:
+    """Result of setting the internal room fan level (030E023F) on the module."""
+
+    previous_level: int
+    target_level: int
+    applied_level: int
     changed: bool
     attempts: int
 
@@ -96,6 +112,17 @@ def parse_setpoint_record(record: str) -> tuple[float, float, float]:
     min_c = int(rec[10:14], 16) / 10.0
     max_c = int(rec[14:18], 16) / 10.0
     return current_c, min_c, max_c
+
+
+def parse_fan_record(record: str) -> tuple[int, int, int]:
+    """Parse a 17-byte (34 hex char) 0e023f record into (current_level, min_level, max_level)."""
+    rec = record.strip().lower()
+    if len(rec) != 34 or not rec.startswith(FAN_PREFIX) or not _HEX_RE.match(rec):
+        raise LasianProtocolError(f"Unexpected fan record: {record!r}")
+    current_level = int(rec[6:10], 16)
+    min_level = int(rec[10:14], 16)
+    max_level = int(rec[14:18], 16)
+    return current_level, min_level, max_level
 
 
 def parse_status_record(hex_str: str) -> StoveStatus:
@@ -211,14 +238,15 @@ class Lasian2WCClient:
         return [str(item) for item in parsed[2:]]
 
     async def async_probe(self) -> DeviceProbeResult:
-        """Read firmware ID, live status, and current setpoint in a single TCP connection."""
+        """Read firmware ID, live status, setpoint, and fan level in a single TCP connection."""
         async with self._lock:
-            fw_hex, status_hex, rec = await self._exchange(
-                [CMD_FIRMWARE, CMD_STATUS, CMD_READ_SETPOINT]
+            fw_hex, status_hex, rec, fan_hex = await self._exchange(
+                [CMD_FIRMWARE, CMD_STATUS, CMD_READ_SETPOINT, CMD_READ_FAN]
             )
         firmware = parse_firmware(fw_hex)
         status = parse_status_record(status_hex)
         current_c, min_c, max_c = parse_setpoint_record(rec)
+        fan_level, _, _ = parse_fan_record(fan_hex)
         return DeviceProbeResult(
             firmware=firmware,
             setpoint_c=current_c,
@@ -226,6 +254,7 @@ class Lasian2WCClient:
             max_c=max_c,
             raw_record=rec.lower(),
             status=status,
+            fan_level=fan_level,
         )
 
     async def async_read_setpoint(self) -> tuple[str, float, float, float]:
@@ -244,6 +273,17 @@ class Lasian2WCClient:
         status = parse_status_record(status_hex)
         current_c, min_c, max_c = parse_setpoint_record(rec)
         return status, current_c, min_c, max_c
+
+    async def async_read_telemetry(self) -> tuple[StoveStatus, float, int]:
+        """Read 0310 status, 0312005A setpoint, and 030E023F fan level in one connection."""
+        async with self._lock:
+            status_hex, sp_hex, fan_hex = await self._exchange(
+                [CMD_STATUS, CMD_READ_SETPOINT, CMD_READ_FAN]
+            )
+        status = parse_status_record(status_hex)
+        current_c, _, _ = parse_setpoint_record(sp_hex)
+        fan_level, _, _ = parse_fan_record(fan_hex)
+        return status, current_c, fan_level
 
     async def async_set_setpoint(
         self,
@@ -304,6 +344,80 @@ class Lasian2WCClient:
                         previous_c=current_c,
                         target_c=rounded_target,
                         applied_c=applied_c,
+                        changed=True,
+                        attempts=attempt,
+                    )
+                except (LasianConnectionError, LasianProtocolError) as exc:
+                    last_error = exc
+                    if attempt >= max_attempts:
+                        break
+                    delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+                    await asyncio.sleep(delay)
+
+            assert last_error is not None
+            raise last_error
+
+    async def async_set_fan_level(
+        self,
+        target_level: int,
+        *,
+        max_attempts: int = 3,
+        retry_delays: tuple[float, ...] = (5.0, 15.0),
+        step_delay: float = 1.5,
+    ) -> FanWriteResult:
+        """Read-modify-write internal fan register 0E023F with readback verification."""
+        if isinstance(target_level, bool) or not isinstance(target_level, int):
+            raise LasianValueError(
+                f"Fan level must be an integer in {FAN_MIN_LEVEL}..{FAN_AUTO_LEVEL}, got {target_level!r}"
+            )
+        if not (FAN_MIN_LEVEL <= target_level <= FAN_AUTO_LEVEL):
+            raise LasianValueError(
+                f"Target fan level {target_level} outside allowed range {FAN_MIN_LEVEL}..{FAN_AUTO_LEVEL}"
+            )
+        target_hex = f"{target_level:04x}"
+
+        async with self._lock:
+            last_error: LasianError | None = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    (record,) = await self._exchange([CMD_READ_FAN])
+                    record = record.lower()
+                    current_level, min_level, max_level = parse_fan_record(record)
+                    if not (min_level <= target_level <= max_level):
+                        raise LasianValueError(
+                            f"Target fan level {target_level} outside stove bounds {min_level}..{max_level}"
+                        )
+
+                    if current_level == target_level:
+                        return FanWriteResult(
+                            previous_level=current_level,
+                            target_level=target_level,
+                            applied_level=current_level,
+                            changed=False,
+                            attempts=attempt,
+                        )
+
+                    await asyncio.sleep(step_delay)
+                    write_cmd = f"05{record[:6]}{target_hex}{record[10:]}"
+                    (echo_rec,) = await self._exchange([write_cmd])
+                    echo_level, _, _ = parse_fan_record(echo_rec)
+                    if echo_level != target_level:
+                        raise LasianProtocolError(
+                            f"Fan write echo mismatch: expected V{target_level}, got V{echo_level}"
+                        )
+
+                    await asyncio.sleep(step_delay)
+                    (verify_rec,) = await self._exchange([CMD_READ_FAN])
+                    applied_level, _, _ = parse_fan_record(verify_rec)
+                    if applied_level != target_level:
+                        raise LasianProtocolError(
+                            f"Fan readback mismatch: expected V{target_level}, got V{applied_level}"
+                        )
+
+                    return FanWriteResult(
+                        previous_level=current_level,
+                        target_level=target_level,
+                        applied_level=applied_level,
                         changed=True,
                         attempts=attempt,
                     )

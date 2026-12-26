@@ -66,7 +66,10 @@ class LasianEristeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 }
                 if probe.status is not None:
                     data["initial_ambient"] = probe.status.ambient_c
+                    data["initial_flue"] = probe.status.flue_c
                     data["initial_status_hex"] = probe.status.raw_hex
+                if probe.fan_level is not None:
+                    data["initial_fan_level"] = probe.fan_level
 
                 return self.async_create_entry(
                     title=f"Lasian Eriste ({host})",

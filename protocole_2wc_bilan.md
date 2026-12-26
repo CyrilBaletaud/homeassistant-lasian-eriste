@@ -121,7 +121,7 @@ Toutes les requêtes suivantes envoyées sur `192.168.1.101:80` ont échoué :
 |---|---|---|---|---|---|---|---|---|
 | `0000` (`0`) | `1200000000000000000000000000000000` | `0` | `0..0` | `0` | `0` | `0` | `0` | Registre nul / en-tête |
 | `0001` (`1`) | `1200010640012c0af00100000a06400000` *(puis `05fa` / `1530`)* | `1600` → `1530` | `300..2800` | `1` (RO) | `0` | `10` | `1600` → `1530` *(et `1540` vu en batch)* | Mesure dynamique (plage `300..2800`, pas `10` ; ex. vitesse ventilateur fumées RPM ou régime moteur) |
-| `0002` (`2`) | `120002008c000000e60100000100000000` | `140` | `0..230` | `1` (RO) | `0` | `1` | `0` | Mesure/paramètre RO `0..230` (ex. tension secteur, vitesse air ou seuil) |
+| `0002` (`2`) | `120002008c000000e60100000100000000` | `140` | `0..230` | `1` (RO) | `0` | `1` | `0` | **Tension ventilateur ambiant en V (confirmée : `140 V` en `V1` jusqu'à `220 V` en `V6`)** |
 | `0004` (`4`) | `120004027100000bb80100000a02760000` | `625` | `0..3000` | `1` (RO) | `0` | `10` | `630` | Mesure dynamique RO `0..3000`, pas `10` |
 | `003C` (`60`) | `12003c0000000000010100000100000000` | `0` | `0..1` | `1` (RO) | `0` | `1` | `0` | Drapeau booléen RO (`0` ou `1`) |
 | `003D` (`61`) | `12003d0000000000010100000100000000` | `0` | `0..1` | `1` (RO) | `0` | `1` | `0` | Drapeau booléen RO (`0` ou `1`) |
@@ -161,7 +161,36 @@ Toutes les requêtes suivantes envoyées sur `192.168.1.101:80` ont échoué :
 
 ---
 
-## 7. Recommandations d'intégration & sécurité
+## 7. Registres groupe `030E` / `030C81` & validation écriture ventilation (`V1–V6`)
+
+Cross-vérifiés avec la filemap officielle `2ways_SYEVO0000564_000000000001-lasian_eriste.json` du dépôt `pafernanr/homeassistant-4heatlite` et lus directement sur `192.168.1.101:80` le 26/12/2026 :
+
+| Commande | Trame brute lue | Valeur | Plage | Accès | Rôle |
+|---|---|---|---|---|---|
+| `030C81` | `0c810032040110000000000100c801` | — | — | `RO` | Infos module / état étendu (`INFO81`) |
+| `030E016C` | `0e016c00020001000700000001016c0007` | `2` | `1..7` | `RW` | **Puissance de combustion (`P1–P6`, `7`=Auto)** |
+| **`030E023F`** | `0e023f00040000000700000001023f0007` | **`4`** | **`0..7`** | **`RW`** | **Ventilation interne / chauffage (`0`=OFF, `1..6`=`V1–V6`, `7`=Auto)** |
+| `030E038C` | `0e038c0000fff9000700000001038c0000` | `0` | `-7..+7` | `RW` | Ajustement fin ventilateur (signé int16) |
+| `030E0171` | `0e01710006000100060000000101710000` | `6` | `1..6` | `RW` | Nombre de paliers manuels combustion (`P03`) |
+| `030E023C` | `0e023c00000000000100000001023c0000` | `0` | `0..1` | `RW` | Chauffage automatique uniquement (`A04`) |
+
+### Validation en direct de l'écriture sur `030E023F` (`V6 → V1 → V4`)
+
+Même format que pour `0312005A` : préfixer l'enregistrement complet de 17 octets par l'opcode **`05`** en ne modifiant que les octets `3..4`. Test séquentiel exécuté le 26/12/2026 (relecture groupée `030E023F` + `03120002` + `0310` à `t+2 s`, confirmé physiquement par l'utilisateur) :
+
+| Consigne | Écho `030E023F` | Relecture (+2 s) | Tension ventilateur (`03120002`) | Fumées (`0310`) | Ambiante |
+|---|---|---|---|---|---|
+| `V6` | `V6` (`714 ms`) | `V6` (`662 ms`) | **`220 V`** | `157 °C` | `19,8 °C` |
+| `V5` | `V5` (`749 ms`) | `V5` (`864 ms`) | **`200 V`** | `157 °C` | `19,8 °C` |
+| `V4` | `V4` (`744 ms`) | `V4` (`907 ms`) | **`180 V`** | `157 °C` | `19,9 °C` |
+| `V3` | `V3` (`716 ms`) | `V3` (`768 ms`) | **`165 V`** | `158 °C` | `19,9 °C` |
+| `V2` | `V2` (`804 ms`) | `V2` (`815 ms`) | **`150 V`** | `160 °C` | `19,9 °C` |
+| `V1` | `V1` (`684 ms`) | `V1` (`767 ms`) | **`140 V`** | `160 °C` | `19,9 °C` |
+| `V4` | `V4` (`822 ms`) | `V4` (`865 ms`) | `140 V` *(rampe de remontée à +2 s)* | `161 °C` | `20,0 °C` |
+
+---
+
+## 8. Recommandations d'intégration & sécurité
 
 1. **Client TCP :**
    - Ouvrir **une nouvelle connexion TCP par requête** sur `192.168.1.101:80` (timeout lecture ~`4 s`, arrêt immédiat dès réception du `]` final).

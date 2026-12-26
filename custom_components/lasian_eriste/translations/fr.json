@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connexion au poêle Lasian Eriste",
-        "description": "Configurez l'accès TCP local (protocole 2WC, sans polling). Les horaires et consignes (Matin 06h00/20 °C, Soir 17h00/21 °C, Nuit 21h00/18 °C) sont ensuite réglables directement depuis le tableau de bord.",
+        "description": "Configurez l'accès TCP local (protocole 2WC). Les horaires, consignes (Matin 06h00/20 °C, Soir 17h00/21 °C, Nuit 21h00/18 °C), le suivi adaptatif en lecture seule et l'asservissement de la ventilation (V1–V6 selon les fumées) sont ensuite réglables directement depuis le tableau de bord.",
         "data": {
           "host": "Adresse IP du module Wi-Fi",
           "port": "Port TCP",

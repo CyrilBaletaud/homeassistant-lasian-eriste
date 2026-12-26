@@ -33,6 +33,7 @@ async def async_setup_entry(
             LasianLastSetpointSensor(runtime_data),
             LasianNextScheduleSensor(runtime_data),
             LasianAmbientTempSensor(runtime_data),
+            LasianFlueTempSensor(runtime_data),
             LasianStoveStateSensor(runtime_data),
         ]
     )
@@ -140,7 +141,7 @@ class LasianNextScheduleSensor(LasianBaseSensor):
 
 
 class LasianAmbientTempSensor(LasianBaseSensor):
-    """Ambient temperature from 0310 (updated on demand / probe)."""
+    """Ambient temperature from 0310 (updated by adaptive poll / button / probe)."""
 
     _attr_name = "Température ambiante"
     _attr_device_class = SensorDeviceClass.TEMPERATURE
@@ -155,6 +156,35 @@ class LasianAmbientTempSensor(LasianBaseSensor):
     def native_value(self) -> float | None:
         """Return last read ambient temperature in °C."""
         return self._runtime_data.ambient_c
+
+
+class LasianFlueTempSensor(LasianBaseSensor):
+    """Flue gas temperature from 0310 (updated by adaptive poll / button / probe)."""
+
+    _attr_name = "Température fumées"
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_icon = "mdi:fire"
+
+    def __init__(self, runtime_data: LasianRuntimeData) -> None:
+        super().__init__(runtime_data)
+        self._attr_unique_id = f"{runtime_data.host}_{runtime_data.port}_flue_temp"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return last read flue gas temperature in °C."""
+        return self._runtime_data.flue_c
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return adaptive polling and fan regulation diagnostics."""
+        return {
+            "fan_auto_enabled": self._runtime_data.fan_auto_enabled,
+            "fan_auto_status": self._runtime_data.fan_auto_status,
+            "polling_enabled": self._runtime_data.polling_enabled,
+            "poll_interval_s": self._runtime_data.poll_interval_s,
+        }
 
 
 class LasianStoveStateSensor(LasianBaseSensor):

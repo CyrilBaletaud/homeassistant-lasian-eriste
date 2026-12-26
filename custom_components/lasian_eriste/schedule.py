@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from .const import CONF_ENABLE_SCHEDULE, SCHEDULE_SLOTS_DEFAULTS
+from .const import (
+    CONF_ENABLE_FAN_AUTO,
+    CONF_ENABLE_POLLING,
+    CONF_ENABLE_SCHEDULE,
+    SCHEDULE_SLOTS_DEFAULTS,
+)
 
 
 @dataclass(slots=True)
@@ -72,9 +77,16 @@ def build_slots_from_options(options: Mapping[str, Any]) -> list[ScheduleSlot]:
 def slots_to_options(
     schedule_enabled: bool,
     slots: Sequence[ScheduleSlot],
+    *,
+    polling_enabled: bool | None = None,
+    fan_auto_enabled: bool | None = None,
 ) -> dict[str, Any]:
-    """Serialize schedule toggle and slots into ConfigEntry.options dict."""
+    """Serialize schedule toggle, optional polling/fan toggles, and slots into options."""
     data: dict[str, Any] = {CONF_ENABLE_SCHEDULE: bool(schedule_enabled)}
+    if polling_enabled is not None:
+        data[CONF_ENABLE_POLLING] = bool(polling_enabled)
+    if fan_auto_enabled is not None:
+        data[CONF_ENABLE_FAN_AUTO] = bool(fan_auto_enabled)
     for slot in slots:
         data[f"{slot.key}_time"] = format_time_str(slot.hour, slot.minute)
         data[f"{slot.key}_temp"] = round(float(slot.temperature_c), 1)
