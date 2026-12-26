@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
+from pathlib import Path
 import time
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -33,6 +36,8 @@ from .const import (
     FAN_AUTO_LEVEL,
     FAN_LEVEL_TO_OPTION,
     FAN_MIN_LEVEL,
+    FRONTEND_CARD_URL,
+    FRONTEND_URL_BASE,
     MAX_TEMP,
     MIN_TEMP,
     POLL_INTERVAL_IDLE_S,
@@ -471,6 +476,26 @@ def _register_services(hass: HomeAssistant) -> None:
         )
 
 
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Serve and register the bundled Lovelace custom card once."""
+    flag_key = f"{DOMAIN}_frontend_registered"
+    if hass.data.get(flag_key):
+        return
+    if getattr(hass, "http", None) is not None:
+        frontend_dir = Path(__file__).parent / "frontend"
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(
+                    FRONTEND_URL_BASE,
+                    str(frontend_dir),
+                    cache_headers=True,
+                )
+            ]
+        )
+    add_extra_js_url(hass, FRONTEND_CARD_URL)
+    hass.data[flag_key] = True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Lasian Eriste from a config entry."""
     host: str = entry.data[CONF_HOST]
@@ -525,6 +550,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     arm_schedule_timers(hass, runtime_data)
     arm_polling_timer(hass, runtime_data)
     _register_services(hass)
+    await _async_register_frontend(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

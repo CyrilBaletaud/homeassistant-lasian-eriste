@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 DOMAIN = "lasian_eriste"
+INTEGRATION_VERSION = "0.4.0"
+
+FRONTEND_URL_BASE = "/lasian_eriste_frontend"
+FRONTEND_CARD_FILENAME = "lasian-eriste-card.js"
+FRONTEND_CARD_URL = f"{FRONTEND_URL_BASE}/{FRONTEND_CARD_FILENAME}?v={INTEGRATION_VERSION}"
 
 DEFAULT_HOST = "192.168.1.101"
 DEFAULT_PORT = 80
@@ -60,7 +65,7 @@ POLL_INTERVAL_ACTIVE_S = 60
 POLL_INTERVAL_IDLE_S = 300
 POLL_IDLE_STATES: frozenset[int] = frozenset({0, 11})
 
-FAN_REGULATION_ACTIVE_STATES: frozenset[int] = frozenset({5, 6})
+FAN_REGULATION_ACTIVE_STATES: frozenset[int] = frozenset({5})
 FAN_UP_THRESHOLDS: tuple[tuple[int, int], ...] = (
     (125, 2),
     (145, 3),

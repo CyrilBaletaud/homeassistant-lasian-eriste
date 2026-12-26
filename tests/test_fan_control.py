@@ -90,7 +90,7 @@ class TestFanControl(unittest.TestCase):
         self.assertEqual(fc.compute_target_fan_level(115, 6), 1)
 
     def test_decide_fan_level_inactive_states(self) -> None:
-        for state_code in (0, 2, 10, 11):
+        for state_code in (0, 2, 6, 10, 11):
             decision = fc.decide_fan_level(state_code, 170, 2, None, 1000.0)
             self.assertEqual(decision.action, "skip_inactive_state")
             self.assertIsNone(decision.target_level)
@@ -100,9 +100,9 @@ class TestFanControl(unittest.TestCase):
         self.assertEqual(same.action, "unchanged")
         self.assertEqual(same.target_level, 4)
 
-        apply_mod = fc.decide_fan_level(6, 162, 3, None, 1000.0)
-        self.assertEqual(apply_mod.action, "apply")
-        self.assertEqual(apply_mod.target_level, 4)
+        apply_run = fc.decide_fan_level(5, 162, 3, None, 1000.0)
+        self.assertEqual(apply_run.action, "apply")
+        self.assertEqual(apply_run.target_level, 4)
 
     def test_decide_fan_level_cooldown_and_emergency_override(self) -> None:
         # 60s elapsed < 180s cooldown -> hold

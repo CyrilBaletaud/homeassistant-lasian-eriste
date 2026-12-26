@@ -2,7 +2,9 @@
 
 Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, conçue pour **Home Assistant Green** afin de remplacer le programmateur 24h cloud et piloter la ventilation interne selon la température des fumées tout en laissant la priorité à la télécommande radio sur la consigne de température.
 
-## Fonctionnement (`v0.3.0`)
+## Fonctionnement (`v0.4.0`)
+
+- **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V1`–`V6` / `Auto`, pilules de mode et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
 
 - **Programmation horaire locale (zéro écriture hors créneau) :** 3 créneaux réglables directement depuis le GUI Home Assistant (sauvegardés automatiquement dans la configuration de l'intégration) :
   - **Matin :** `time` (`06:00` par défaut) + `number` (`20,0 °C` par défaut)
@@ -13,7 +15,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   - Désactivable d'un clic pour revenir à un mode 100 % zéro polling.
 - **Ventilation interne (`030E023F`) et asservissement fumées → `V` :**
   - `select` **Ventilation** (`V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant.
-  - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) et `Modulation` (`6`), avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`) :
+  - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) — en `Modulation` (`6`), la carte mère reprend la main sur le ventilateur — avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`) :
     - `< 125 °C` → `V1`
     - `125 – 144 °C` → `V2`
     - `145 – 159 °C` → `V3`
@@ -42,9 +44,23 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
 ### Option 2 : installation manuelle
 Copiez le dossier `custom_components/lasian_eriste` dans `/config/custom_components/lasian_eriste` sur votre Home Assistant Green, redémarrez Home Assistant, puis ajoutez l'intégration **Lasian Eriste**.
 
-## Exemple de carte Lovelace (GUI prête à coller)
+## Carte Lovelace dédiée (`lasian-eriste-card`)
 
-Dans un tableau de bord Home Assistant (**Modifier le tableau de bord → Ajouter une carte → Manuel**), collez le YAML ci-dessous *(adaptez les `entity_id` si votre adresse IP est différente de `192_168_1_101`)* :
+Après redémarrage de Home Assistant, la carte est servie automatiquement depuis `/lasian_eriste_frontend/lasian-eriste-card.js`.
+
+- **Via l'interface graphique :** *Modifier le tableau de bord → Ajouter une carte →* recherchez **Lasian Eriste — Poêle à granulés**. L'éditeur visuel détecte automatiquement le préfixe de vos entités.
+- **Via YAML minimal** *(exemple avec sonde externe optionnelle)* :
+
+```yaml
+type: custom:lasian-eriste-card
+title: Poêle Lasian Eriste
+prefix: lasian_eriste_192_168_1_101
+external_temp_entity: sensor.sonoff_snzb_02d_temperature
+show_schedule: false
+```
+
+<details>
+<summary>Alternative 100 % native (cartes YAML standards sans composant custom)</summary>
 
 ```yaml
 type: vertical-stack
@@ -80,6 +96,8 @@ cards:
       - entity: time.lasian_eriste_192_168_1_101_heure_nuit
       - entity: number.lasian_eriste_192_168_1_101_consigne_nuit
 ```
+
+</details>
 
 ## Tests unitaires
 

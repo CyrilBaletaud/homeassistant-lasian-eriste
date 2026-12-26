@@ -188,6 +188,8 @@ Même format que pour `0312005A` : préfixer l'enregistrement complet de 17 octe
 | `V1` | `V1` (`684 ms`) | `V1` (`767 ms`) | **`140 V`** | `160 °C` | `19,9 °C` |
 | `V4` | `V4` (`822 ms`) | `V4` (`865 ms`) | `140 V` *(rampe de remontée à +2 s)* | `161 °C` | `20,0 °C` |
 
+> **Note importante — mode `Modulation` (`b5 = 6`) :** lorsque le poêle passe en `Modulation`, la carte mère reprend la main sur la tension du ventilateur ambiant (observée à `140 V` dans `03120002`, y compris avec `030E023F` réglé sur `V4`). L'asservissement logiciel est donc restreint à l'état `Marche` (`b5 = 5`).
+
 ---
 
 ## 8. Recommandations d'intégration & sécurité
