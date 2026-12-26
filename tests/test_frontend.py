@@ -44,9 +44,11 @@ class TestFrontendCard(unittest.TestCase):
             manifest = json.load(handle)
 
         self.assertEqual(manifest["version"], const.INTEGRATION_VERSION)
+        self.assertEqual(manifest["version"], "0.4.1")
         deps = manifest.get("dependencies", [])
         self.assertIn("http", deps)
         self.assertIn("frontend", deps)
+        self.assertIn("lovelace", manifest.get("after_dependencies", []))
         self.assertEqual(
             const.FRONTEND_CARD_URL,
             f"{const.FRONTEND_URL_BASE}/{const.FRONTEND_CARD_FILENAME}?v={manifest['version']}",

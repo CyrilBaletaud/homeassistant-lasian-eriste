@@ -14,8 +14,8 @@ import voluptuous as vol
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PORT, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_HOMEASSISTANT_STARTED, Platform
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -36,6 +36,7 @@ from .const import (
     FAN_AUTO_LEVEL,
     FAN_LEVEL_TO_OPTION,
     FAN_MIN_LEVEL,
+    FRONTEND_CARD_FILENAME,
     FRONTEND_CARD_URL,
     FRONTEND_URL_BASE,
     MAX_TEMP,
@@ -476,8 +477,48 @@ def _register_services(hass: HomeAssistant) -> None:
         )
 
 
+async def _async_register_lovelace_resource(hass: HomeAssistant) -> bool:
+    """Register or update the bundled card in Lovelace storage resources (HA 2026.x safe)."""
+    base_url = f"{FRONTEND_URL_BASE}/{FRONTEND_CARD_FILENAME}"
+    lovelace = hass.data.get("lovelace")
+    resources = getattr(lovelace, "resources", None)
+    if resources is None and isinstance(lovelace, dict):
+        resources = lovelace.get("resources")
+
+    # Only Storage collections expose async_create_item (ResourceYAMLCollection does not).
+    if (
+        resources is not None
+        and hasattr(resources, "async_items")
+        and hasattr(resources, "async_create_item")
+    ):
+        try:
+            if getattr(resources, "loaded", True) is False and hasattr(resources, "async_load"):
+                await resources.async_load()
+            for item in resources.async_items():
+                item_url = str(item.get("url", ""))
+                if item_url.startswith(base_url):
+                    if item_url != FRONTEND_CARD_URL and hasattr(resources, "async_update_item"):
+                        await resources.async_update_item(
+                            item["id"],
+                            {"res_type": "module", "url": FRONTEND_CARD_URL},
+                        )
+                    return True
+            await resources.async_create_item(
+                {"res_type": "module", "url": FRONTEND_CARD_URL}
+            )
+            return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Could not register Lovelace storage resource (%s), falling back to add_extra_js_url",
+                err,
+            )
+
+    add_extra_js_url(hass, FRONTEND_CARD_URL)
+    return False
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve and register the bundled Lovelace custom card once."""
+    """Serve the bundled card and register it once Lovelace is ready."""
     flag_key = f"{DOMAIN}_frontend_registered"
     if hass.data.get(flag_key):
         return
@@ -492,7 +533,15 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
                 )
             ]
         )
-    add_extra_js_url(hass, FRONTEND_CARD_URL)
+
+    if hass.state == CoreState.running:
+        await _async_register_lovelace_resource(hass)
+    else:
+        async def _on_ha_started(_event: Any) -> None:
+            await _async_register_lovelace_resource(hass)
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_ha_started)
+
     hass.data[flag_key] = True
 
 
