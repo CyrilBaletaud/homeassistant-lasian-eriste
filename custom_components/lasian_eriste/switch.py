@@ -134,6 +134,7 @@ class LasianFanAutoSwitch(LasianBaseSwitch):
         """Enable fan auto-regulation (ensuring polling is active) and evaluate soon."""
         self._runtime_data.fan_auto_enabled = True
         self._runtime_data.polling_enabled = True
+        self._runtime_data.last_fan_change_mono = None
         self._runtime_data.fan_auto_status = "armed"
         await async_update_schedule_config(self.hass, self._runtime_data, poll_delay_s=5)
 

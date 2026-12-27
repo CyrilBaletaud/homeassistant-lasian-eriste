@@ -44,7 +44,7 @@ class TestFrontendCard(unittest.TestCase):
             manifest = json.load(handle)
 
         self.assertEqual(manifest["version"], const.INTEGRATION_VERSION)
-        self.assertEqual(manifest["version"], "0.5.0")
+        self.assertEqual(manifest["version"], "0.5.1")
         deps = manifest.get("dependencies", [])
         self.assertIn("http", deps)
         self.assertIn("frontend", deps)

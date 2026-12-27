@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .const import (
+    FAN_AUTO_LEVEL,
     FAN_COOLDOWN_S,
     FAN_EMERGENCY_FLUE_C,
     FAN_HYSTERESIS_C,
@@ -100,7 +101,9 @@ def decide_fan_level(
 
     if last_change_mono is not None and (now_mono - last_change_mono) < cooldown_s:
         is_emergency_up = flue_c >= emergency_flue_c and (
-            current_level is None or target > current_level
+            current_level is None
+            or current_level == FAN_AUTO_LEVEL
+            or target > current_level
         )
         if is_emergency_up:
             return FanDecision(

@@ -120,6 +120,11 @@ class TestFanControl(unittest.TestCase):
         self.assertEqual(emerg.action, "apply")
         self.assertEqual(emerg.target_level, 6)
 
+        # Emergency flue >= 190°C also bypasses cooldown when fan is in Auto (7)
+        emerg_auto = fc.decide_fan_level(5, 192, 7, 1000.0, 1010.0)
+        self.assertEqual(emerg_auto.action, "apply")
+        self.assertEqual(emerg_auto.target_level, 6)
+
         # Downward move during cooldown is still held
         down_held = fc.decide_fan_level(5, 150, 4, 1000.0, 1010.0)
         self.assertEqual(down_held.action, "cooldown")

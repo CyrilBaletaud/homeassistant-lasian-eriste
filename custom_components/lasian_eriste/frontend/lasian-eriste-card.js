@@ -1,7 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.0) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.1) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.5.0";
+const CARD_VERSION = "0.5.1";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";

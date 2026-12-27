@@ -1,0 +1,281 @@
+"""Runtime regression tests for Lasian Eriste (time shadowing & fan regulation)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import StrEnum
+import importlib
+from pathlib import Path
+import sys
+import types
+from typing import Any
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class _FakePlatform(StrEnum):
+    SENSOR = "sensor"
+    TIME = "time"
+    NUMBER = "number"
+    SELECT = "select"
+    SWITCH = "switch"
+    BUTTON = "button"
+
+
+class _FakeCoreState(StrEnum):
+    running = "running"
+
+
+class _FakeEntity:
+    hass: Any = None
+
+
+class _FakeClient:
+    """Minimal async stub for Lasian2WCClient."""
+
+    def __init__(self, status: Any, fan_level: int = 2) -> None:
+        self.status = status
+        self.setpoint_c = 20.5
+        self.fan_level = fan_level
+        self.standby_enabled = True
+        self.fan_calls: list[int] = []
+        self.telemetry_error: Exception | None = None
+
+    async def async_read_telemetry(self) -> tuple[Any, float, int, bool]:
+        if self.telemetry_error is not None:
+            raise self.telemetry_error
+        return (
+            self.status,
+            self.setpoint_c,
+            self.fan_level,
+            self.standby_enabled,
+        )
+
+    async def async_set_fan_level(self, target_level: int) -> Any:
+        self.fan_calls.append(target_level)
+        previous = self.fan_level
+        self.fan_level = target_level
+        return types.SimpleNamespace(
+            previous_level=previous,
+            target_level=target_level,
+            applied_level=target_level,
+            changed=(previous != target_level),
+            attempts=1,
+        )
+
+
+def _build_stub_modules(call_later_log: list[tuple[Any, Any]]) -> dict[str, types.ModuleType]:
+    """Create minimal voluptuous and homeassistant module stubs."""
+    modules: dict[str, types.ModuleType] = {}
+
+    def _mod(name: str) -> types.ModuleType:
+        m = types.ModuleType(name)
+        modules[name] = m
+        return m
+
+    vol = _mod("voluptuous")
+    vol.Schema = lambda schema: schema  # type: ignore[attr-defined]
+    vol.Required = lambda key, default=None: key  # type: ignore[attr-defined]
+    vol.Optional = lambda key, default=None: key  # type: ignore[attr-defined]
+    vol.All = lambda *args: args  # type: ignore[attr-defined]
+    vol.Coerce = lambda typ: typ  # type: ignore[attr-defined]
+    vol.Range = lambda **kwargs: kwargs  # type: ignore[attr-defined]
+
+    ha = _mod("homeassistant")
+    ha.__path__ = []
+    ha_components = _mod("homeassistant.components")
+    ha_components.__path__ = []
+
+    frontend = _mod("homeassistant.components.frontend")
+    frontend.add_extra_js_url = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+
+    http = _mod("homeassistant.components.http")
+    http.StaticPathConfig = lambda *args, **kwargs: (args, kwargs)  # type: ignore[attr-defined]
+
+    time_comp = _mod("homeassistant.components.time")
+    time_comp.TimeEntity = _FakeEntity  # type: ignore[attr-defined]
+
+    select_comp = _mod("homeassistant.components.select")
+    select_comp.SelectEntity = _FakeEntity  # type: ignore[attr-defined]
+
+    switch_comp = _mod("homeassistant.components.switch")
+    switch_comp.SwitchEntity = _FakeEntity  # type: ignore[attr-defined]
+
+    config_entries = _mod("homeassistant.config_entries")
+    config_entries.ConfigEntry = object  # type: ignore[attr-defined]
+
+    ha_const = _mod("homeassistant.const")
+    ha_const.CONF_HOST = "host"  # type: ignore[attr-defined]
+    ha_const.CONF_PORT = "port"  # type: ignore[attr-defined]
+    ha_const.EVENT_HOMEASSISTANT_STARTED = "homeassistant_started"  # type: ignore[attr-defined]
+    ha_const.Platform = _FakePlatform  # type: ignore[attr-defined]
+
+    ha_core = _mod("homeassistant.core")
+    ha_core.CoreState = _FakeCoreState  # type: ignore[attr-defined]
+    ha_core.HomeAssistant = object  # type: ignore[attr-defined]
+    ha_core.ServiceCall = object  # type: ignore[attr-defined]
+    ha_core.callback = lambda fn: fn  # type: ignore[attr-defined]
+
+    ha_exc = _mod("homeassistant.exceptions")
+
+    class HomeAssistantError(Exception):
+        pass
+
+    ha_exc.HomeAssistantError = HomeAssistantError  # type: ignore[attr-defined]
+
+    ha_helpers = _mod("homeassistant.helpers")
+    ha_helpers.__path__ = []
+    cv = _mod("homeassistant.helpers.config_validation")
+    cv.string = str  # type: ignore[attr-defined]
+
+    dev_reg = _mod("homeassistant.helpers.device_registry")
+    dev_reg.DeviceInfo = lambda **kwargs: dict(kwargs)  # type: ignore[attr-defined]
+
+    dispatcher = _mod("homeassistant.helpers.dispatcher")
+    dispatcher.async_dispatcher_send = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+    dispatcher.async_dispatcher_connect = lambda *args, **kwargs: (lambda: None)  # type: ignore[attr-defined]
+
+    entity_platform = _mod("homeassistant.helpers.entity_platform")
+    entity_platform.AddEntitiesCallback = Any  # type: ignore[attr-defined]
+
+    event = _mod("homeassistant.helpers.event")
+
+    def _async_call_later(_hass: Any, delay: Any, action: Any):
+        call_later_log.append((delay, action))
+        return lambda: None
+
+    event.async_call_later = _async_call_later  # type: ignore[attr-defined]
+    event.async_track_time_change = lambda *args, **kwargs: (lambda: None)  # type: ignore[attr-defined]
+
+    ha_util = _mod("homeassistant.util")
+    ha_util.__path__ = []
+    ha_dt = _mod("homeassistant.util.dt")
+    ha_dt.utcnow = lambda: datetime.now(timezone.utc)  # type: ignore[attr-defined]
+
+    return modules
+
+
+class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
+    """Verify Platform.TIME import does not break monotonic() or poll re-arming."""
+
+    async def asyncSetUp(self) -> None:
+        self._saved_modules = sys.modules.copy()
+        self._saved_sys_path = list(sys.path)
+        self._call_later_log: list[tuple[Any, Any]] = []
+
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+
+        for key in list(sys.modules):
+            if key == "custom_components" or key.startswith("custom_components.lasian_eriste"):
+                del sys.modules[key]
+
+        stubs = _build_stub_modules(self._call_later_log)
+        sys.modules.update(stubs)
+
+        self.pkg = importlib.import_module("custom_components.lasian_eriste")
+        self.time_mod = importlib.import_module("custom_components.lasian_eriste.time")
+        self.select_mod = importlib.import_module("custom_components.lasian_eriste.select")
+        self.switch_mod = importlib.import_module("custom_components.lasian_eriste.switch")
+
+        self.hass = types.SimpleNamespace(
+            data={},
+            config_entries=types.SimpleNamespace(
+                async_update_entry=lambda entry, options=None: setattr(entry, "options", options or {})
+            ),
+            async_create_task=lambda coro: coro.close(),
+        )
+        status = self.pkg.StoveStatus(
+            raw_hex="10000000b4050004190000cd10010000003001",
+            state_code=5,
+            state_label="Marche",
+            b2=0,
+            flue_c=180,
+            ambient_c=20.5,
+            stove_clock="19:00",
+        )
+        self.client = _FakeClient(status=status, fan_level=2)
+        entry = types.SimpleNamespace(entry_id="entry-1", options={})
+        self.runtime_data = self.pkg.LasianRuntimeData(
+            entry=entry,
+            entry_id="entry-1",
+            client=self.client,
+            host="127.0.0.1",
+            port=80,
+            firmware="R03000001",
+            schedule_enabled=False,
+            slots={},
+            polling_enabled=True,
+            fan_auto_enabled=True,
+            fan_level=2,
+            stove_status=status,
+        )
+
+    async def asyncTearDown(self) -> None:
+        sys.modules.clear()
+        sys.modules.update(self._saved_modules)
+        sys.path[:] = self._saved_sys_path
+
+    async def test_time_submodule_shadowing_does_not_break_poll_cycle(self) -> None:
+        # Confirm the exact production condition: pkg.time is the platform submodule.
+        self.assertIs(self.pkg.time, self.time_mod)
+        self.assertFalse(hasattr(self.pkg.time, "monotonic"))
+
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertEqual(self.client.fan_calls, [5])
+        self.assertEqual(self.runtime_data.fan_level, 5)
+        self.assertIsInstance(self.runtime_data.last_fan_change_mono, float)
+        self.assertEqual(self.runtime_data.fan_auto_status, "applied: V2 -> V5")
+        self.assertEqual(len(self._call_later_log), 1)
+        self.assertIsNotNone(self.runtime_data.poll_unsub)
+
+    async def test_select_option_does_not_raise_attribute_error(self) -> None:
+        self.assertIs(self.pkg.time, self.time_mod)
+        entity = self.select_mod.LasianFanSelectEntity(self.runtime_data)
+        entity.hass = self.hass
+
+        await entity.async_select_option("V6")
+
+        self.assertEqual(self.client.fan_calls, [6])
+        self.assertEqual(self.runtime_data.fan_level, 6)
+        self.assertIsInstance(self.runtime_data.last_fan_change_mono, float)
+
+    async def test_poll_cycle_rearms_timer_on_unexpected_error(self) -> None:
+        self.client.telemetry_error = RuntimeError("unexpected boom")
+
+        with self.assertRaises(RuntimeError):
+            await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertEqual(len(self._call_later_log), 1)
+        self.assertIsNotNone(self.runtime_data.poll_unsub)
+
+    async def test_poll_cycle_preserves_existing_poll_unsub(self) -> None:
+        existing_unsub = lambda: None
+        self.runtime_data.poll_unsub = existing_unsub
+
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertIs(self.runtime_data.poll_unsub, existing_unsub)
+        self.assertEqual(self._call_later_log, [])
+
+    async def test_fan_auto_switch_turn_on_resets_cooldown_and_schedules_fast_poll(self) -> None:
+        self.runtime_data.last_fan_change_mono = 1234.5
+        self.runtime_data.fan_auto_enabled = False
+        self.runtime_data.polling_enabled = False
+        switch = self.switch_mod.LasianFanAutoSwitch(self.runtime_data)
+        switch.hass = self.hass
+
+        await switch.async_turn_on()
+
+        self.assertTrue(self.runtime_data.fan_auto_enabled)
+        self.assertTrue(self.runtime_data.polling_enabled)
+        self.assertIsNone(self.runtime_data.last_fan_change_mono)
+        self.assertEqual(self.runtime_data.fan_auto_status, "armed")
+        self.assertEqual(len(self._call_later_log), 1)
+        self.assertEqual(self._call_later_log[0][0], 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

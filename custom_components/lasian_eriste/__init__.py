@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-import time
+from time import monotonic
 from typing import Any
 
 import voluptuous as vol
@@ -210,43 +210,48 @@ async def _async_poll_cycle(
     if runtime_data.unloaded or not runtime_data.polling_enabled:
         return
 
-    ok = await async_refresh_status(
-        hass,
-        runtime_data,
-        source="poll",
-        raise_on_error=False,
-    )
-
-    if (
-        ok
-        and not runtime_data.unloaded
-        and runtime_data.fan_auto_enabled
-        and runtime_data.stove_status is not None
-    ):
-        decision = decide_fan_level(
-            runtime_data.stove_status.state_code,
-            runtime_data.stove_status.flue_c,
-            runtime_data.fan_level,
-            runtime_data.last_fan_change_mono,
-            time.monotonic(),
+    try:
+        ok = await async_refresh_status(
+            hass,
+            runtime_data,
+            source="poll",
+            raise_on_error=False,
         )
-        runtime_data.fan_auto_status = f"{decision.action}: {decision.reason}"
-        if decision.action == "apply" and decision.target_level is not None:
-            await async_apply_fan_level(
-                hass,
-                runtime_data,
-                decision.target_level,
-                source="fan_auto",
-                raise_on_error=False,
-            )
-        else:
-            async_dispatcher_send(
-                hass,
-                SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
-            )
 
-    if not runtime_data.unloaded and runtime_data.polling_enabled:
-        arm_polling_timer(hass, runtime_data)
+        if (
+            ok
+            and not runtime_data.unloaded
+            and runtime_data.fan_auto_enabled
+            and runtime_data.stove_status is not None
+        ):
+            decision = decide_fan_level(
+                runtime_data.stove_status.state_code,
+                runtime_data.stove_status.flue_c,
+                runtime_data.fan_level,
+                runtime_data.last_fan_change_mono,
+                monotonic(),
+            )
+            runtime_data.fan_auto_status = f"{decision.action}: {decision.reason}"
+            if decision.action == "apply" and decision.target_level is not None:
+                await async_apply_fan_level(
+                    hass,
+                    runtime_data,
+                    decision.target_level,
+                    source="fan_auto",
+                    raise_on_error=False,
+                )
+            else:
+                async_dispatcher_send(
+                    hass,
+                    SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
+                )
+    finally:
+        if (
+            not runtime_data.unloaded
+            and runtime_data.polling_enabled
+            and runtime_data.poll_unsub is None
+        ):
+            arm_polling_timer(hass, runtime_data)
 
 
 async def async_update_schedule_config(
@@ -387,7 +392,7 @@ async def async_apply_fan_level(
         prev_label = FAN_LEVEL_TO_OPTION.get(result.previous_level, str(result.previous_level))
         applied_label = FAN_LEVEL_TO_OPTION.get(result.applied_level, str(result.applied_level))
         if result.changed:
-            runtime_data.last_fan_change_mono = time.monotonic()
+            runtime_data.last_fan_change_mono = monotonic()
             runtime_data.last_status = (
                 f"fan applied ({prev_label} -> {applied_label}, attempts={result.attempts})"
             )

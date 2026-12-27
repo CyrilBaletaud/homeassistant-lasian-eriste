@@ -8,7 +8,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   <img src="docs/lasian-eriste-card.png" alt="Carte Lovelace Lasian Eriste" width="460">
 </p>
 
-## Fonctionnement (`v0.5.0`)
+## Fonctionnement (`v0.5.1`)
 
 - **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V0`–`V6` / `Auto` verrouillés en mode *Piloté par les fumées*, 4 pilules de mode `Stand-by`, `Asservissement`, `Suivi`, `Planning` en grille 2×2 et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
 
