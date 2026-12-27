@@ -1,7 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.2) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.3) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.5.2";
+const CARD_VERSION = "0.5.3";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
@@ -845,7 +845,7 @@ function formatPollTime(rawIso) {
   const hh = pad(dt.getHours());
   const mm = pad(dt.getMinutes());
   const ss = pad(dt.getSeconds());
-  return { short: `${hh}:${mm}`, full: `Dernier relevé : ${hh}:${mm}:${ss}` };
+  return { short: `${hh}:${mm}:${ss}`, full: `Dernier relevé : ${hh}:${mm}:${ss}` };
 }
 
 class LasianEristeCard extends HTMLElement {
