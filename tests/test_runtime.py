@@ -65,7 +65,10 @@ class _FakeClient:
         )
 
 
-def _build_stub_modules(call_later_log: list[tuple[Any, Any]]) -> dict[str, types.ModuleType]:
+def _build_stub_modules(
+    call_later_log: list[tuple[Any, Any]],
+    dispatch_log: list[tuple[Any, ...]] | None = None,
+) -> dict[str, types.ModuleType]:
     """Create minimal voluptuous and homeassistant module stubs."""
     modules: dict[str, types.ModuleType] = {}
 
@@ -133,7 +136,12 @@ def _build_stub_modules(call_later_log: list[tuple[Any, Any]]) -> dict[str, type
     dev_reg.DeviceInfo = lambda **kwargs: dict(kwargs)  # type: ignore[attr-defined]
 
     dispatcher = _mod("homeassistant.helpers.dispatcher")
-    dispatcher.async_dispatcher_send = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+
+    def _async_dispatcher_send(*args: Any, **kwargs: Any) -> None:
+        if dispatch_log is not None:
+            dispatch_log.append(args)
+
+    dispatcher.async_dispatcher_send = _async_dispatcher_send  # type: ignore[attr-defined]
     dispatcher.async_dispatcher_connect = lambda *args, **kwargs: (lambda: None)  # type: ignore[attr-defined]
 
     entity_platform = _mod("homeassistant.helpers.entity_platform")
@@ -163,6 +171,7 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
         self._saved_modules = sys.modules.copy()
         self._saved_sys_path = list(sys.path)
         self._call_later_log: list[tuple[Any, Any]] = []
+        self._dispatch_log: list[tuple[Any, ...]] = []
 
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
@@ -171,7 +180,7 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
             if key == "custom_components" or key.startswith("custom_components.lasian_eriste"):
                 del sys.modules[key]
 
-        stubs = _build_stub_modules(self._call_later_log)
+        stubs = _build_stub_modules(self._call_later_log, self._dispatch_log)
         sys.modules.update(stubs)
 
         self.pkg = importlib.import_module("custom_components.lasian_eriste")
@@ -357,6 +366,170 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok_success)
         self.assertIsInstance(self.runtime_data.last_poll_at, str)
         self.assertTrue(self.runtime_data.last_poll_at)
+
+    async def test_setup_entry_keeps_adaptive_poll_interval_separate_from_startup_delay(
+        self,
+    ) -> None:
+        async def _forward_entry_setups(_entry: Any, _platforms: Any) -> None:
+            return None
+
+        hass = types.SimpleNamespace(
+            data={},
+            http=None,
+            state=self.pkg.CoreState.running,
+            config_entries=types.SimpleNamespace(
+                async_forward_entry_setups=_forward_entry_setups,
+            ),
+            services=types.SimpleNamespace(
+                has_service=lambda *_args, **_kwargs: False,
+                async_register=lambda *_args, **_kwargs: None,
+            ),
+            async_create_task=lambda coro: coro.close(),
+        )
+        entry_idle = types.SimpleNamespace(
+            entry_id="entry-idle",
+            data={
+                "host": "127.0.0.1",
+                "port": 80,
+                "initial_status_hex": "10000100320b0005083500dd20000000012801",
+            },
+            options={"enable_polling": True, "enable_schedule": False},
+        )
+        entry_active = types.SimpleNamespace(
+            entry_id="entry-active",
+            data={
+                "host": "127.0.0.1",
+                "port": 80,
+                "initial_status_hex": "10000000b4050004190000cd10010000003001",
+            },
+            options={"enable_polling": True, "enable_schedule": False},
+        )
+
+        self.assertTrue(await self.pkg.async_setup_entry(hass, entry_idle))
+        self.assertEqual(self._call_later_log[-1][0], 5)
+        self.assertEqual(hass.data[self.pkg.DOMAIN]["entry-idle"].poll_interval_s, 300)
+
+        self.assertTrue(await self.pkg.async_setup_entry(hass, entry_active))
+        self.assertEqual(self._call_later_log[-1][0], 5)
+        self.assertEqual(hass.data[self.pkg.DOMAIN]["entry-active"].poll_interval_s, 60)
+
+    async def test_switches_turn_on_schedule_fast_poll_without_overwriting_cadence(
+        self,
+    ) -> None:
+        # Active state (Marche, 5) -> cadence stays 60 s even though delay is 5 s.
+        self.runtime_data.polling_enabled = False
+        self.runtime_data.poll_interval_s = 60
+        polling_switch = self.switch_mod.LasianPollingSwitch(self.runtime_data)
+        polling_switch.hass = self.hass
+
+        await polling_switch.async_turn_on()
+
+        self.assertEqual(self._call_later_log[-1][0], 5)
+        self.assertEqual(self.runtime_data.poll_interval_s, 60)
+
+        # Idle state (Veille, 11) -> cadence stays 300 s even though delay is 5 s.
+        idle_status = self.pkg.StoveStatus(
+            raw_hex="10000100320b0005083500dd20000000012801",
+            state_code=11,
+            state_label="Veille",
+            b2=1,
+            flue_c=50,
+            ambient_c=22.1,
+            stove_clock="08:53",
+        )
+        self.runtime_data.stove_status = idle_status
+        self.runtime_data.fan_auto_enabled = False
+        self.runtime_data.polling_enabled = False
+        fan_auto_switch = self.switch_mod.LasianFanAutoSwitch(self.runtime_data)
+        fan_auto_switch.hass = self.hass
+
+        await fan_auto_switch.async_turn_on()
+
+        self.assertEqual(self._call_later_log[-1][0], 5)
+        self.assertEqual(self.runtime_data.poll_interval_s, 300)
+
+    async def test_poll_cycle_updates_poll_interval_before_dispatch_on_transitions(
+        self,
+    ) -> None:
+        observed_intervals: list[int] = []
+        orig_send = self.pkg.async_dispatcher_send
+
+        def _capture_send(*args: Any, **kwargs: Any) -> None:
+            observed_intervals.append(self.runtime_data.poll_interval_s)
+            orig_send(*args, **kwargs)
+
+        self.pkg.async_dispatcher_send = _capture_send
+
+        idle_status = self.pkg.StoveStatus(
+            raw_hex="10000100320b0005083500dd20000000012801",
+            state_code=11,
+            state_label="Veille",
+            b2=1,
+            flue_c=50,
+            ambient_c=22.1,
+            stove_clock="08:53",
+        )
+        active_status = self.runtime_data.stove_status
+
+        # Transition Veille (11) -> Marche (5)
+        self.runtime_data.stove_status = idle_status
+        self.runtime_data.poll_interval_s = 300
+        self.client.status = active_status
+
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertTrue(observed_intervals)
+        self.assertEqual(observed_intervals[0], 60)
+        self.assertTrue(all(v == 60 for v in observed_intervals))
+        self.assertEqual(self._call_later_log[-1][0], 60)
+        self.assertEqual(self.runtime_data.poll_interval_s, 60)
+
+        # Transition Marche (5) -> Veille (11)
+        observed_intervals.clear()
+        self._call_later_log.clear()
+        self.runtime_data.poll_unsub = None
+        self.client.status = idle_status
+
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertTrue(observed_intervals)
+        self.assertEqual(observed_intervals[0], 300)
+        self.assertTrue(all(v == 300 for v in observed_intervals))
+        self.assertEqual(self._call_later_log[-1][0], 300)
+        self.assertEqual(self.runtime_data.poll_interval_s, 300)
+
+    async def test_poll_cycle_dispatches_update_when_finally_corrects_stale_interval_on_error(
+        self,
+    ) -> None:
+        observed_intervals: list[int] = []
+        orig_send = self.pkg.async_dispatcher_send
+
+        def _capture_send(*args: Any, **kwargs: Any) -> None:
+            observed_intervals.append(self.runtime_data.poll_interval_s)
+            orig_send(*args, **kwargs)
+
+        self.pkg.async_dispatcher_send = _capture_send
+
+        idle_status = self.pkg.StoveStatus(
+            raw_hex="10000100320b0005083500dd20000000012801",
+            state_code=11,
+            state_label="Veille",
+            b2=1,
+            flue_c=50,
+            ambient_c=22.1,
+            stove_clock="08:53",
+        )
+        self.runtime_data.stove_status = idle_status
+        self.runtime_data.poll_interval_s = 5
+        self.client.telemetry_error = self.pkg.LasianError("timeout")
+
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+
+        self.assertEqual(self.runtime_data.poll_interval_s, 300)
+        self.assertEqual(self._call_later_log[-1][0], 300)
+        self.assertGreaterEqual(len(observed_intervals), 2)
+        self.assertEqual(observed_intervals[0], 5)
+        self.assertEqual(observed_intervals[-1], 300)
 
 
 if __name__ == "__main__":

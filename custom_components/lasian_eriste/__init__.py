@@ -191,8 +191,9 @@ def arm_polling_timer(
         if runtime_data.stove_status is not None
         else None
     )
-    delay = delay_s if delay_s is not None else compute_poll_interval(state_code)
-    runtime_data.poll_interval_s = delay
+    cadence_s = compute_poll_interval(state_code)
+    delay = delay_s if delay_s is not None else cadence_s
+    runtime_data.poll_interval_s = cadence_s
 
     @callback
     def _poll_callback(_now: Any) -> None:
@@ -253,7 +254,13 @@ async def _async_poll_cycle(
             and runtime_data.polling_enabled
             and runtime_data.poll_unsub is None
         ):
+            prev_interval = runtime_data.poll_interval_s
             arm_polling_timer(hass, runtime_data)
+            if runtime_data.poll_interval_s != prev_interval:
+                async_dispatcher_send(
+                    hass,
+                    SIGNAL_UPDATE.format(entry_id=runtime_data.entry_id),
+                )
 
 
 async def async_update_schedule_config(
@@ -337,6 +344,7 @@ async def async_refresh_status(
             standby_enabled,
         ) = await runtime_data.client.async_read_telemetry()
         runtime_data.stove_status = status
+        runtime_data.poll_interval_s = compute_poll_interval(status.state_code)
         runtime_data.ambient_c = status.ambient_c
         runtime_data.flue_c = status.flue_c
         runtime_data.fan_level = fan_level
@@ -666,6 +674,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         flue_c=initial_status.flue_c if initial_status else initial_flue,
         fan_level=initial_fan_level,
         stove_status=initial_status,
+        poll_interval_s=compute_poll_interval(
+            initial_status.state_code if initial_status is not None else None
+        ),
         last_source="initial_probe" if initial_setpoint is not None else None,
         last_status="ready" if initial_setpoint is not None else "idle",
     )

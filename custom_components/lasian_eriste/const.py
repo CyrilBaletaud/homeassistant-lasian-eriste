@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "lasian_eriste"
-INTEGRATION_VERSION = "0.5.3"
+INTEGRATION_VERSION = "0.5.4"
 
 FRONTEND_URL_BASE = "/lasian_eriste_frontend"
 FRONTEND_CARD_FILENAME = "lasian-eriste-card.js"
