@@ -8,16 +8,16 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   <img src="docs/lasian-eriste-card.png" alt="Carte Lovelace Lasian Eriste" width="460">
 </p>
 
-## Fonctionnement (`v0.5.1`)
+## Fonctionnement (`v0.5.2`)
 
-- **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V0`–`V6` / `Auto` verrouillés en mode *Piloté par les fumées*, 4 pilules de mode `Stand-by`, `Asservissement`, `Suivi`, `Planning` en grille 2×2 et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
+- **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, badge d'heure du dernier relevé, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V0`–`V6` / `Auto` verrouillés en mode *Piloté par les fumées*, 4 pilules de mode `Stand-by`, `Asservissement`, `Suivi`, `Planning` en grille 2×2 et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
 
 - **Programmation horaire locale (zéro écriture hors créneau) :** 3 créneaux réglables directement depuis le GUI Home Assistant (sauvegardés automatiquement dans la configuration de l'intégration) :
   - **Matin :** `time` (`06:00` par défaut) + `number` (`20,0 °C` par défaut)
   - **Soir :** `time` (`17:00` par défaut) + `number` (`21,0 °C` par défaut)
   - **Nuit :** `time` (`21:00` par défaut) + `number` (`18,0 °C` par défaut)
 - **Suivi adaptatif en lecture seule (`switch` *Suivi temps réel*, activé par défaut) :**
-  - Un seul lot groupé `["2WC","4","0310","0312005A","030E023F","030E02B9"]` toutes les **`60 s`** en chauffe / allumage / modulation / extinction, et toutes les **`5 min`** en veille / arrêt (`0`, `11`).
+  - Un seul lot groupé `["2WC","4","0310","0312005A","030E023F","030E02B9"]` toutes les **`60 s`** en chauffe / allumage / modulation / extinction, et toutes les **`5 min`** en veille / arrêt (`0`, `11`), avec une première lecture **`5 s`** après le démarrage de Home Assistant.
   - Désactivable d'un clic pour revenir à un mode 100 % zéro polling.
 - **Ventilation interne (`030E023F`) et asservissement fumées → `V` :**
   - `select` **Ventilation** (`V0`, `V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant (verrouillé en lecture seule sur la carte quand *Asservissement* est actif).

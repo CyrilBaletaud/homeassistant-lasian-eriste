@@ -184,6 +184,7 @@ class LasianFlueTempSensor(LasianBaseSensor):
             "fan_auto_status": self._runtime_data.fan_auto_status,
             "polling_enabled": self._runtime_data.polling_enabled,
             "poll_interval_s": self._runtime_data.poll_interval_s,
+            "last_poll_at": self._runtime_data.last_poll_at,
         }
 
 

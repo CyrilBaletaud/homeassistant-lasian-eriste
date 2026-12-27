@@ -44,7 +44,7 @@ class TestFrontendCard(unittest.TestCase):
             manifest = json.load(handle)
 
         self.assertEqual(manifest["version"], const.INTEGRATION_VERSION)
-        self.assertEqual(manifest["version"], "0.5.1")
+        self.assertEqual(manifest["version"], "0.5.2")
         deps = manifest.get("dependencies", [])
         self.assertIn("http", deps)
         self.assertIn("frontend", deps)
@@ -67,7 +67,6 @@ class TestFrontendCard(unittest.TestCase):
             'callService("select", "select_option"',
             'callService("time", "set_value"',
             'callService("number", "set_value"',
-            'callService("button", "press"',
             'callService("switch", "toggle"',
             "columns: 12",
             "hass.devices",
@@ -76,10 +75,13 @@ class TestFrontendCard(unittest.TestCase):
             "Piloté par les fumées",
             "Stand-by",
             "pill-standby",
+            "last-poll",
+            "last_poll_at",
         )
         for token in expected_tokens:
             with self.subTest(token=token):
                 self.assertIn(token, source)
+        self.assertNotIn('callService("button", "press"', source)
 
 
 if __name__ == "__main__":

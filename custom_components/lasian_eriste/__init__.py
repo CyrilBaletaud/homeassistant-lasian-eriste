@@ -42,6 +42,7 @@ from .const import (
     MAX_TEMP,
     MIN_TEMP,
     POLL_INTERVAL_IDLE_S,
+    POLL_STARTUP_DELAY_S,
     SERVICE_SET_FAN_LEVEL,
     SERVICE_SET_TEMPERATURE,
     SIGNAL_UPDATE,
@@ -107,6 +108,7 @@ class LasianRuntimeData:
     poll_unsub: Callable[[], None] | None = None
     unloaded: bool = False
     last_updated_at: str | None = None
+    last_poll_at: str | None = None
     last_source: str | None = None
     last_status: str = "idle"
     unsubscribers: list[Callable[[], None]] = field(default_factory=list)
@@ -340,7 +342,9 @@ async def async_refresh_status(
         runtime_data.fan_level = fan_level
         runtime_data.standby_enabled = standby_enabled
         runtime_data.last_setpoint_c = setpoint_c
-        runtime_data.last_updated_at = dt_util.utcnow().isoformat()
+        now_iso = dt_util.utcnow().isoformat()
+        runtime_data.last_updated_at = now_iso
+        runtime_data.last_poll_at = now_iso
         runtime_data.last_source = source
         fan_label = FAN_LEVEL_TO_OPTION.get(fan_level, str(fan_level))
         sb_label = "ON" if standby_enabled else "OFF"
@@ -668,10 +672,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime_data
     arm_schedule_timers(hass, runtime_data)
-    arm_polling_timer(hass, runtime_data)
     _register_services(hass)
     await _async_register_frontend(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    arm_polling_timer(hass, runtime_data, delay_s=POLL_STARTUP_DELAY_S)
     return True
 
 

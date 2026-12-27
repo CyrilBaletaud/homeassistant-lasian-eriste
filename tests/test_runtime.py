@@ -227,6 +227,8 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.fan_calls, [5])
         self.assertEqual(self.runtime_data.fan_level, 5)
         self.assertIsInstance(self.runtime_data.last_fan_change_mono, float)
+        self.assertIsInstance(self.runtime_data.last_poll_at, str)
+        self.assertTrue(self.runtime_data.last_poll_at)
         self.assertEqual(self.runtime_data.fan_auto_status, "applied: V2 -> V5")
         self.assertEqual(len(self._call_later_log), 1)
         self.assertIsNotNone(self.runtime_data.poll_unsub)
@@ -275,6 +277,86 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime_data.fan_auto_status, "armed")
         self.assertEqual(len(self._call_later_log), 1)
         self.assertEqual(self._call_later_log[0][0], 5)
+
+    async def test_setup_entry_arms_startup_poll_after_platform_setup(self) -> None:
+        call_order: list[str] = []
+
+        async def _forward_entry_setups(_entry: Any, _platforms: Any) -> None:
+            call_order.append("forward_entry_setups")
+            self.assertEqual(self._call_later_log, [])
+
+        hass = types.SimpleNamespace(
+            data={},
+            http=None,
+            state=self.pkg.CoreState.running,
+            config_entries=types.SimpleNamespace(
+                async_forward_entry_setups=_forward_entry_setups,
+            ),
+            services=types.SimpleNamespace(
+                has_service=lambda *_args, **_kwargs: False,
+                async_register=lambda *_args, **_kwargs: None,
+            ),
+            async_create_task=lambda coro: coro.close(),
+        )
+        entry_on = types.SimpleNamespace(
+            entry_id="entry-on",
+            data={
+                "host": "127.0.0.1",
+                "port": 80,
+                "initial_status_hex": "10000100320b0005083500dd20000000012801",
+            },
+            options={"enable_polling": True, "enable_schedule": False},
+        )
+
+        ok = await self.pkg.async_setup_entry(hass, entry_on)
+
+        self.assertTrue(ok)
+        self.assertEqual(call_order, ["forward_entry_setups"])
+        self.assertEqual(len(self._call_later_log), 1)
+        self.assertEqual(self._call_later_log[0][0], 5)
+
+        # When polling is disabled, startup must not schedule any poll timer.
+        self._call_later_log.clear()
+        entry_off = types.SimpleNamespace(
+            entry_id="entry-off",
+            data={
+                "host": "127.0.0.1",
+                "port": 80,
+                "initial_status_hex": "10000100320b0005083500dd20000000012801",
+            },
+            options={"enable_polling": False, "enable_schedule": False},
+        )
+
+        ok_off = await self.pkg.async_setup_entry(hass, entry_off)
+
+        self.assertTrue(ok_off)
+        self.assertEqual(self._call_later_log, [])
+
+    async def test_refresh_status_updates_last_poll_at_only_on_success(self) -> None:
+        self.assertIsNone(self.runtime_data.last_poll_at)
+        self.client.telemetry_error = self.pkg.LasianError("timeout")
+
+        ok_fail = await self.pkg.async_refresh_status(
+            self.hass,
+            self.runtime_data,
+            source="poll",
+            raise_on_error=False,
+        )
+
+        self.assertFalse(ok_fail)
+        self.assertIsNone(self.runtime_data.last_poll_at)
+
+        self.client.telemetry_error = None
+        ok_success = await self.pkg.async_refresh_status(
+            self.hass,
+            self.runtime_data,
+            source="poll",
+            raise_on_error=False,
+        )
+
+        self.assertTrue(ok_success)
+        self.assertIsInstance(self.runtime_data.last_poll_at, str)
+        self.assertTrue(self.runtime_data.last_poll_at)
 
 
 if __name__ == "__main__":

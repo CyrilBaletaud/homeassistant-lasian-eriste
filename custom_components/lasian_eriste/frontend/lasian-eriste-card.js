@@ -1,7 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.1) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.2) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.5.1";
+const CARD_VERSION = "0.5.2";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
@@ -27,10 +27,10 @@ const FLAME_SVG = `
   <path class="flame-inner" d="M18.2 16c-.1 2.4-1.4 3.8-2.6 5.3-1.1 1.4-1.6 2.6-1.6 4.1 0 2.6 1.8 4.6 4.1 4.6 2.4 0 4.2-2 4.2-4.6 0-2.5-1.5-5.3-4.1-9.4z"/>
 </svg>`;
 
-const REFRESH_SVG = `
-<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
-  <polyline points="21 3 21 9 15 9"/>
+const CLOCK_SVG = `
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <circle cx="12" cy="12" r="9"/>
+  <polyline points="12 7 12 12 15.5 14"/>
 </svg>`;
 
 const CHEVRON_SVG = `
@@ -218,35 +218,20 @@ ha-card {
   text-overflow: ellipsis;
 }
 
-.le-icon-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
+.le-last-poll {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
   border: 1px solid var(--le-border);
   background: var(--le-surface);
-  color: var(--le-text);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+  color: var(--le-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.15s ease, transform 0.15s ease;
-}
-
-.le-icon-btn:hover {
-  background: var(--le-surface-hover);
-}
-
-.le-icon-btn:active {
-  transform: scale(0.94);
-}
-
-.le-icon-btn.spinning svg {
-  animation: le-spin 0.8s linear infinite;
-}
-
-@keyframes le-spin {
-  to { transform: rotate(360deg); }
 }
 
 /* Temperature pair */
@@ -852,6 +837,17 @@ function formatAutoStatus(raw) {
   return raw;
 }
 
+function formatPollTime(rawIso) {
+  if (!rawIso) return { short: "—", full: "Aucun relevé" };
+  const dt = new Date(rawIso);
+  if (Number.isNaN(dt.getTime())) return { short: "—", full: "Aucun relevé" };
+  const pad = (n) => String(n).padStart(2, "0");
+  const hh = pad(dt.getHours());
+  const mm = pad(dt.getMinutes());
+  const ss = pad(dt.getSeconds());
+  return { short: `${hh}:${mm}`, full: `Dernier relevé : ${hh}:${mm}:${ss}` };
+}
+
 class LasianEristeCard extends HTMLElement {
   constructor() {
     super();
@@ -864,7 +860,6 @@ class LasianEristeCard extends HTMLElement {
     this._pendingSetpointTimer = null;
     this._pendingFan = null;
     this._pendingFanTimer = null;
-    this._refreshing = false;
     this._els = {};
   }
 
@@ -930,7 +925,6 @@ class LasianEristeCard extends HTMLElement {
       fanAuto: `switch.${p}_asservissement_ventilation`,
       polling: `switch.${p}_suivi_temps_reel`,
       schedule: `switch.${p}_programmation_active`,
-      refresh: `button.${p}_lire_le_poele_maintenant`,
       slots: SLOTS.map((s) => ({
         key: s.key,
         label: s.label,
@@ -1020,7 +1014,6 @@ class LasianEristeCard extends HTMLElement {
     const byDomain = (domain) => pool.filter((eid) => eid.startsWith(`${domain}.`));
     const sensors = byDomain("sensor");
     const selects = byDomain("select");
-    const buttons = byDomain("button");
     const switches = byDomain("switch");
     const times = byDomain("time");
     const numbers = byDomain("number");
@@ -1082,12 +1075,6 @@ class LasianEristeCard extends HTMLElement {
       selects[0] ||
       "";
 
-    const refreshEid =
-      (trustedDevicePool && buttons.length === 1 ? buttons[0] : "") ||
-      findMatch(buttons, (eid, st) => entityLabel(eid, st).includes("lire")) ||
-      buttons[0] ||
-      "";
-
     const standbyEid = findMatch(switches, (eid, st) => {
       const lbl = entityLabel(eid, st);
       return (
@@ -1141,7 +1128,6 @@ class LasianEristeCard extends HTMLElement {
       fanAuto: fanAutoEid || fallback.fanAuto,
       polling: pollingEid || fallback.polling,
       schedule: scheduleEid || fallback.schedule,
-      refresh: refreshEid || fallback.refresh,
       slots: resolvedSlots.map((s, idx) => ({
         key: s.key,
         label: s.label,
@@ -1197,9 +1183,10 @@ class LasianEristeCard extends HTMLElement {
               </div>
               <div class="le-subtitle" id="subtitle">Prochain créneau : —</div>
             </div>
-            <button type="button" class="le-icon-btn" id="refresh-btn" title="Lire le poêle maintenant" aria-label="Lire le poêle maintenant">
-              ${REFRESH_SVG}
-            </button>
+            <div class="le-last-poll" id="last-poll" title="Dernier relevé">
+              ${CLOCK_SVG}
+              <span id="last-poll-val">—</span>
+            </div>
           </div>
 
           <div class="le-temps">
@@ -1281,7 +1268,8 @@ class LasianEristeCard extends HTMLElement {
       title: q("#title"),
       stateBadge: q("#state-badge"),
       subtitle: q("#subtitle"),
-      refreshBtn: q("#refresh-btn"),
+      lastPoll: q("#last-poll"),
+      lastPollVal: q("#last-poll-val"),
       ambientVal: q("#ambient-val"),
       extVal: q("#ext-val"),
       spMinus: q("#sp-minus"),
@@ -1310,7 +1298,6 @@ class LasianEristeCard extends HTMLElement {
       this._els.slotVals[s.key] = q(`[data-slot-val="${s.key}"]`);
     });
 
-    this._els.refreshBtn.addEventListener("click", () => this._handleRefresh());
     this._els.spMinus.addEventListener("click", () => this._handleSetpointDelta(-0.5));
     this._els.spPlus.addEventListener("click", () => this._handleSetpointDelta(0.5));
     this._els.fanButtons.forEach((btn) => {
@@ -1344,21 +1331,6 @@ class LasianEristeCard extends HTMLElement {
     if (!this._built) return;
     this._els.sched.classList.toggle("open", this._scheduleOpen);
     this._els.schedToggle.setAttribute("aria-expanded", String(this._scheduleOpen));
-  }
-
-  _handleRefresh() {
-    if (!this._hass) return;
-    const ids = this._entityIds();
-    this._refreshing = true;
-    this._els.refreshBtn.classList.add("spinning");
-    Promise.resolve(
-      this._hass.callService("button", "press", { entity_id: ids.refresh })
-    ).finally(() => {
-      setTimeout(() => {
-        this._refreshing = false;
-        this._els.refreshBtn.classList.remove("spinning");
-      }, 900);
-    });
   }
 
   _handleSetpointDelta(delta) {
@@ -1519,6 +1491,12 @@ class LasianEristeCard extends HTMLElement {
     }
 
     const flueAttrs = (flueObj && flueObj.attributes) || {};
+    const lastPollRaw =
+      flueAttrs.last_poll_at || states[ids.setpoint]?.attributes?.last_updated_at || null;
+    const pollTime = formatPollTime(lastPollRaw);
+    els.lastPollVal.textContent = pollTime.short;
+    els.lastPoll.title = pollTime.full;
+
     const pollingOn = flueAttrs.polling_enabled;
     const pollSec = flueAttrs.poll_interval_s;
     if (pollingOn === false) {
