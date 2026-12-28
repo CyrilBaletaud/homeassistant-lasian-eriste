@@ -1,12 +1,21 @@
 # Lasian Eriste — Intégration Home Assistant locale (`2WC`)
 
 [![Validate](https://github.com/CyrilBaletaud/homeassistant-lasian-eriste/actions/workflows/validate.yaml/badge.svg)](https://github.com/CyrilBaletaud/homeassistant-lasian-eriste/actions/workflows/validate.yaml)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Licence MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, conçue pour **Home Assistant Green** afin de remplacer le programmateur 24h cloud et piloter la ventilation interne selon la température des fumées tout en laissant la priorité à la télécommande radio sur la consigne de température.
+Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granulés **Lasian Eriste** équipé du module Wi-Fi **TiEmme / 4HEAT Lite (`2WC`)**, compatible avec toute installation Home Assistant (`≥ 2024.7`, testée au quotidien sur Home Assistant Green). Elle remplace le programmateur 24h cloud et pilote la ventilation interne selon la température des fumées tout en laissant la priorité à la télécommande radio sur la consigne de température.
 
 <p align="center">
   <img src="docs/lasian-eriste-card.png" alt="Carte Lovelace Lasian Eriste" width="460">
 </p>
+
+## Compatibilité
+
+- **Poêle testé :** Lasian Eriste équipé du module Wi-Fi **TiEmme / 4HEAT Lite** (protocole local `2WC` en TCP brut sur le port `80`).
+- **Autres modèles TiEmme / 4HEAT Lite (`2WC`) :** cette intégration s'appuie sur le protocole `2WC` (distinct de l'ancien protocole 4Heat `SEL`/`SEC`). Si vous possédez un autre poêle équipé de ce module, n'hésitez pas à [ouvrir une issue GitHub](https://github.com/CyrilBaletaud/homeassistant-lasian-eriste/issues) pour partager vos retours de compatibilité.
+- **Home Assistant :** `2024.7.0` ou supérieur (OS, Container, Supervised, Core ; testée sur Home Assistant Green).
+- **Langue :** flux de configuration traduit en français et en anglais ; noms d'entités et carte Lovelace actuellement en français.
 
 ## Fonctionnement (`v0.5.5`)
 
@@ -37,19 +46,20 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
 - **5 capteurs passifs (`should_poll = False`) :**
   - *Dernière consigne appliquée*, *Prochain créneau*, *Température ambiante*, *Température fumées* (avec attributs de diagnostic `fan_auto_enabled`, `fan_auto_status`, `polling_enabled`, `poll_interval_s`), *État du poêle* (`Arrêt`, `Contrôle initial`, `Allumage`, `Stabilisation`, `Reprise allumage`, `Marche`, `Modulation`, `Extinction`, `Sécurité`, `Défaut`, `Veille`).
 
-> **Conseil réseau :** bloquez l'accès Internet (WAN) du module Wi-Fi sur votre routeur/box afin d'éviter que le cloud TiEmme ne ré-écrase vos consignes locales. La télécommande radio du poêle reste pleinement opérationnelle.  
-> Si vous faisiez tourner le script PC de test (`scripts/local_scheduler.py` dans `screen`), pensez à l'arrêter avant d'activer la programmation sur votre Home Assistant Green.
+> **Conseil réseau :** bloquez l'accès Internet (WAN) du module Wi-Fi sur votre routeur/box afin d'éviter que le cloud TiEmme ne ré-écrase vos consignes locales. La télécommande radio du poêle reste pleinement opérationnelle.
 
-## Installation sur Home Assistant Green
+## Installation
 
 ### Option 1 : via HACS (recommandé)
-1. Ouvrez **HACS** → **Intégrations** → menu `⋮` en haut à droite → **Dépôts personnalisés**.
-2. Ajoutez l'URL `https://github.com/CyrilBaletaud/homeassistant-lasian-eriste` avec la catégorie **Intégration**.
-3. Installez **Lasian Eriste (Local 2WC)** puis redémarrez Home Assistant.
-4. Allez dans **Paramètres → Appareils et services → Ajouter une intégration → Lasian Eriste**, puis renseignez l'IP du poêle (`192.168.1.101`, port `80`).
+
+[![Ouvrir dans HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=CyrilBaletaud&repository=homeassistant-lasian-eriste&category=integration)
+
+1. Cliquez sur le bouton ci-dessus, ou ouvrez **HACS** → **Intégrations** → menu `⋮` en haut à droite → **Dépôts personnalisés** et ajoutez l'URL `https://github.com/CyrilBaletaud/homeassistant-lasian-eriste` avec la catégorie **Intégration**.
+2. Installez **Lasian Eriste (Local 2WC)** puis redémarrez Home Assistant.
+3. Allez dans **Paramètres → Appareils et services → Ajouter une intégration → Lasian Eriste**, puis renseignez l'IP du poêle (ex. `192.168.1.101`, port `80`).
 
 ### Option 2 : installation manuelle
-Copiez le dossier `custom_components/lasian_eriste` dans `/config/custom_components/lasian_eriste` sur votre Home Assistant Green, redémarrez Home Assistant, puis ajoutez l'intégration **Lasian Eriste**.
+Copiez le dossier `custom_components/lasian_eriste` dans `/config/custom_components/lasian_eriste` de votre instance Home Assistant, redémarrez Home Assistant, puis ajoutez l'intégration **Lasian Eriste**.
 
 ## Carte Lovelace dédiée (`lasian-eriste-card`)
 
@@ -61,8 +71,8 @@ Après redémarrage de Home Assistant, la carte est servie automatiquement depui
 ```yaml
 type: custom:lasian-eriste-card
 title: Poêle Lasian Eriste
-prefix: lasian_eriste_192_168_1_101
-external_temp_entity: sensor.sonoff_snzb_02d_temperature
+prefix: lasian_eriste_192_168_1_101 # exemple basé sur l'IP du poêle
+external_temp_entity: sensor.sonoff_snzb_02d_temperature # optionnel
 show_schedule: false
 ```
 
@@ -120,3 +130,7 @@ python3 -m unittest discover -s tests -v
 ## Avertissement
 
 Ce projet est issu d'observations expérimentales sur matériel réel et n'est ni affilié ni supporté par Lasian ou TiEmme Elettronica. Utilisez les commandes d'écriture à vos propres risques.
+
+## Licence
+
+Ce projet est distribué sous licence [MIT](LICENSE).
