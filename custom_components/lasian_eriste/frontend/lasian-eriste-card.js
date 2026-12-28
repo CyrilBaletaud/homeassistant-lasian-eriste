@@ -1,7 +1,7 @@
-/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.4) */
+/* Lasian Eriste — Dedicated Home Assistant Lovelace Card (v0.5.5) */
 /* Zero external dependencies, pure ES module + Shadow DOM. */
 
-const CARD_VERSION = "0.5.4";
+const CARD_VERSION = "0.5.5";
 const CARD_TAG = "lasian-eriste-card";
 const EDITOR_TAG = "lasian-eriste-card-editor";
 const DEFAULT_PREFIX = "lasian_eriste_192_168_1_101";
@@ -832,6 +832,8 @@ function formatAutoStatus(raw) {
   if (raw.startsWith("apply:")) return `Ajustement : ${raw.slice("apply:".length).trim()}`;
   if (raw.startsWith("unchanged:")) return `Maintenu (${raw.slice("unchanged:".length).trim()})`;
   if (raw.startsWith("cooldown:")) return `Temporisation : ${raw.slice("cooldown:".length).trim()}`;
+  if (raw.startsWith("park:")) return `Pré-positionnement : ${raw.slice("park:".length).trim()}`;
+  if (raw.startsWith("parked:")) return `Pré-positionné : ${raw.slice("parked:".length).trim()}`;
   if (raw.startsWith("skip_inactive_state:")) return "En pause hors chauffe";
   if (raw.startsWith("error:")) return `Erreur : ${raw.slice("error:".length).trim()}`;
   return raw;

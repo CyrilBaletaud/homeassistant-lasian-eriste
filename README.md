@@ -8,7 +8,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   <img src="docs/lasian-eriste-card.png" alt="Carte Lovelace Lasian Eriste" width="460">
 </p>
 
-## Fonctionnement (`v0.5.4`)
+## Fonctionnement (`v0.5.5`)
 
 - **Carte Lovelace dédiée `lasian-eriste-card` embarquée et auto-enregistrée :** rien à installer côté HACS Frontend — la carte apparaît directement dans **Ajouter une carte → Lasian Eriste — Poêle à granulés** (flamme animée, badge d'heure du dernier relevé, consigne `− / +`, barre thermique des fumées avec paliers `V2–V6`, boutons directs `V0`–`V6` / `Auto` verrouillés en mode *Piloté par les fumées*, 4 pilules de mode `Stand-by`, `Asservissement`, `Suivi`, `Planning` en grille 2×2 et tiroir dépliable *Programmation horaire*, compatible thème clair/sombre et mobile).
 
@@ -21,7 +21,7 @@ Intégration **Home Assistant** 100 % locale (sans cloud) pour poêle à granul�
   - Désactivable d'un clic pour revenir à un mode 100 % zéro polling.
 - **Ventilation interne (`030E023F`) et asservissement fumées → `V` :**
   - `select` **Ventilation** (`V0`, `V1`, `V2`, `V3`, `V4`, `V5`, `V6`, `Auto`) pour piloter directement le ventilateur ambiant (verrouillé en lecture seule sur la carte quand *Asservissement* est actif).
-  - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) — en `Modulation` (`6`), la carte mère reprend la main sur le ventilateur — avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`) :
+  - `switch` **Asservissement ventilation** (désactivé par défaut pour ne rien modifier sans votre accord) : actif uniquement en `Marche` (`5`) — en `Modulation` (`6`), la carte mère reprend la main sur le ventilateur — avec **hystérésis de `6 °C`** à la baisse et **temporisation minimale de `3 min`** entre deux changements (dérogation immédiate à `≥ 190 °C`). Hors `Marche` (dès `Modulation`, puis `Extinction`, `Veille`, `Arrêt` et phases d'allumage/stabilisation, hors `Sécurité`/`Défaut`), la ventilation est automatiquement pré-positionnée à `V1` (sans bloquer la temporisation du cycle suivant) afin d'éviter un redémarrage à `V4`/`V5` :
     - `< 125 °C` → `V1`
     - `125 – 144 °C` → `V2`
     - `145 – 159 °C` → `V3`

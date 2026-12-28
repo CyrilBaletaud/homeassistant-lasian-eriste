@@ -44,7 +44,7 @@ class TestFrontendCard(unittest.TestCase):
             manifest = json.load(handle)
 
         self.assertEqual(manifest["version"], const.INTEGRATION_VERSION)
-        self.assertEqual(manifest["version"], "0.5.4")
+        self.assertEqual(manifest["version"], "0.5.5")
         deps = manifest.get("dependencies", [])
         self.assertIn("http", deps)
         self.assertIn("frontend", deps)
@@ -77,6 +77,8 @@ class TestFrontendCard(unittest.TestCase):
             "pill-standby",
             "last-poll",
             "last_poll_at",
+            "park:",
+            "parked:",
         )
         for token in expected_tokens:
             with self.subTest(token=token):

@@ -36,6 +36,7 @@ from .const import (
     FAN_AUTO_LEVEL,
     FAN_LEVEL_TO_OPTION,
     FAN_MIN_LEVEL,
+    FAN_REGULATION_ACTIVE_STATES,
     FRONTEND_CARD_FILENAME,
     FRONTEND_CARD_URL,
     FRONTEND_URL_BASE,
@@ -227,6 +228,8 @@ async def _async_poll_cycle(
             and runtime_data.fan_auto_enabled
             and runtime_data.stove_status is not None
         ):
+            if runtime_data.stove_status.state_code not in FAN_REGULATION_ACTIVE_STATES:
+                runtime_data.last_fan_change_mono = None
             decision = decide_fan_level(
                 runtime_data.stove_status.state_code,
                 runtime_data.stove_status.flue_c,
@@ -242,6 +245,15 @@ async def _async_poll_cycle(
                     decision.target_level,
                     source="fan_auto",
                     raise_on_error=False,
+                )
+            elif decision.action == "park" and decision.target_level is not None:
+                await async_apply_fan_level(
+                    hass,
+                    runtime_data,
+                    decision.target_level,
+                    source="fan_auto_park",
+                    raise_on_error=False,
+                    update_cooldown=False,
                 )
             else:
                 async_dispatcher_send(
@@ -394,6 +406,7 @@ async def async_apply_fan_level(
     *,
     source: str,
     raise_on_error: bool = True,
+    update_cooldown: bool = True,
 ) -> None:
     """Apply a target room ventilation level (030E023F) and notify entities."""
     try:
@@ -404,16 +417,21 @@ async def async_apply_fan_level(
         prev_label = FAN_LEVEL_TO_OPTION.get(result.previous_level, str(result.previous_level))
         applied_label = FAN_LEVEL_TO_OPTION.get(result.applied_level, str(result.applied_level))
         if result.changed:
-            runtime_data.last_fan_change_mono = monotonic()
+            if update_cooldown:
+                runtime_data.last_fan_change_mono = monotonic()
             runtime_data.last_status = (
                 f"fan applied ({prev_label} -> {applied_label}, attempts={result.attempts})"
             )
             if source == "fan_auto":
                 runtime_data.fan_auto_status = f"applied: {prev_label} -> {applied_label}"
+            elif source == "fan_auto_park":
+                runtime_data.fan_auto_status = f"parked: {prev_label} -> {applied_label}"
         else:
             runtime_data.last_status = f"fan unchanged ({applied_label})"
             if source == "fan_auto":
                 runtime_data.fan_auto_status = f"unchanged: {applied_label}"
+            elif source == "fan_auto_park":
+                runtime_data.fan_auto_status = f"parked: {applied_label}"
         _LOGGER.info(
             "Lasian Eriste (%s) [%s]: %s",
             runtime_data.host,
@@ -424,7 +442,7 @@ async def async_apply_fan_level(
         runtime_data.last_updated_at = dt_util.utcnow().isoformat()
         runtime_data.last_source = source
         runtime_data.last_status = f"fan error: {err}"
-        if source == "fan_auto":
+        if source in ("fan_auto", "fan_auto_park"):
             runtime_data.fan_auto_status = f"error: {err}"
         _LOGGER.error(
             "Failed setting Lasian Eriste (%s) fan level to %s [%s]: %s",

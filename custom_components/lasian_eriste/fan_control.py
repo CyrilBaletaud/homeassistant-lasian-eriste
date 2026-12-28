@@ -10,6 +10,8 @@ from .const import (
     FAN_EMERGENCY_FLUE_C,
     FAN_HYSTERESIS_C,
     FAN_MAX_LEVEL,
+    FAN_PARK_LEVEL,
+    FAN_PARK_STATES,
     FAN_REGULATION_MIN_LEVEL,
     FAN_REGULATION_ACTIVE_STATES,
     FAN_UP_THRESHOLDS,
@@ -80,6 +82,24 @@ def decide_fan_level(
 ) -> FanDecision:
     """Decide whether to change the internal fan speed based on stove state and flue temp."""
     if state_code not in FAN_REGULATION_ACTIVE_STATES:
+        if state_code in FAN_PARK_STATES:
+            if current_level is None:
+                return FanDecision(
+                    action="skip_inactive_state",
+                    target_level=None,
+                    reason=f"état {state_code} (niveau inconnu)",
+                )
+            if current_level == FAN_PARK_LEVEL:
+                return FanDecision(
+                    action="parked",
+                    target_level=FAN_PARK_LEVEL,
+                    reason=f"prêt à V{FAN_PARK_LEVEL} (état {state_code})",
+                )
+            return FanDecision(
+                action="park",
+                target_level=FAN_PARK_LEVEL,
+                reason=f"pré-positionnement V{FAN_PARK_LEVEL} (état {state_code})",
+            )
         return FanDecision(
             action="skip_inactive_state",
             target_level=None,

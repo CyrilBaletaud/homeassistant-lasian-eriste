@@ -531,6 +531,149 @@ class TestRuntimeTimeShadowing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed_intervals[0], 5)
         self.assertEqual(observed_intervals[-1], 300)
 
+    async def test_poll_cycle_parks_fan_to_v1_in_modulation_and_skips_repeat_writes(
+        self,
+    ) -> None:
+        # Active heating: Marche (5), flue 180°C -> applies V5 and arms cooldown.
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [5])
+        self.assertEqual(self.runtime_data.fan_level, 5)
+        self.assertIsInstance(self.runtime_data.last_fan_change_mono, float)
+
+        # Enter Modulation (6): parks immediately to V1 and clears cooldown.
+        self.runtime_data.poll_unsub = None
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="10000000af060004190800d230010000013001",
+            state_code=6,
+            state_label="Modulation",
+            b2=0,
+            flue_c=175,
+            ambient_c=21.0,
+            stove_clock="19:08",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [5, 1])
+        self.assertEqual(self.runtime_data.fan_level, 1)
+        self.assertIsNone(self.runtime_data.last_fan_change_mono)
+        self.assertEqual(self.runtime_data.fan_auto_status, "parked: V5 -> V1")
+
+        # Subsequent poll in Modulation (6): zero additional writes.
+        self.runtime_data.poll_unsub = None
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [5, 1])
+        self.assertEqual(self.runtime_data.fan_auto_status, "parked: prêt à V1 (état 6)")
+
+        # Subsequent poll in Stabilisation (3): zero additional writes.
+        self.runtime_data.poll_unsub = None
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="1000000090030004191000cd10010000003001",
+            state_code=3,
+            state_label="Stabilisation",
+            b2=0,
+            flue_c=144,
+            ambient_c=20.5,
+            stove_clock="19:10",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [5, 1])
+        self.assertEqual(self.runtime_data.fan_auto_status, "parked: prêt à V1 (état 3)")
+
+    async def test_poll_cycle_resumes_immediately_after_park_without_cooldown(
+        self,
+    ) -> None:
+        # Park in Modulation (6) from V5 -> V1.
+        self.client.fan_level = 5
+        self.runtime_data.fan_level = 5
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="10000000af060004190800d230010000013001",
+            state_code=6,
+            state_label="Modulation",
+            b2=0,
+            flue_c=175,
+            ambient_c=21.0,
+            stove_clock="19:08",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [1])
+        self.assertIsNone(self.runtime_data.last_fan_change_mono)
+
+        # Resume Marche (5) with flue 165°C -> immediately applies V4 without cooldown.
+        self.runtime_data.poll_unsub = None
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="10000000a5050004190900cd10010000003001",
+            state_code=5,
+            state_label="Marche",
+            b2=0,
+            flue_c=165,
+            ambient_c=20.5,
+            stove_clock="19:09",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [1, 4])
+        self.assertEqual(self.runtime_data.fan_level, 4)
+        self.assertIsInstance(self.runtime_data.last_fan_change_mono, float)
+
+    async def test_poll_cycle_clears_cooldown_when_already_parked_and_skips_fault_and_disabled(
+        self,
+    ) -> None:
+        # Already at V1 in Modulation (6): clears cooldown, zero writes.
+        self.client.fan_level = 1
+        self.runtime_data.fan_level = 1
+        self.runtime_data.last_fan_change_mono = 1234.5
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="10000000af060004190800d230010000013001",
+            state_code=6,
+            state_label="Modulation",
+            b2=0,
+            flue_c=175,
+            ambient_c=21.0,
+            stove_clock="19:08",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [])
+        self.assertIsNone(self.runtime_data.last_fan_change_mono)
+        self.assertEqual(self.runtime_data.fan_auto_status, "parked: prêt à V1 (état 6)")
+
+        # Fault/safety states (8, 9) with V5: zero writes and clears cooldown.
+        for code, label in ((8, "Sécurité"), (9, "Défaut")):
+            self.runtime_data.poll_unsub = None
+            self.client.fan_level = 5
+            self.runtime_data.fan_level = 5
+            self.runtime_data.last_fan_change_mono = 1234.5
+            self.client.status = self.pkg.StoveStatus(
+                raw_hex=f"10000100af{code:02x}0004190800d230000000012801",
+                state_code=code,
+                state_label=label,
+                b2=1,
+                flue_c=175,
+                ambient_c=21.0,
+                stove_clock="19:08",
+            )
+            await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+            self.assertEqual(self.client.fan_calls, [])
+            self.assertIsNone(self.runtime_data.last_fan_change_mono)
+            self.assertEqual(
+                self.runtime_data.fan_auto_status,
+                f"skip_inactive_state: état {code} inactif",
+            )
+
+        # Disabled fan auto in Modulation (6) with V5: zero writes.
+        self.runtime_data.poll_unsub = None
+        self.runtime_data.fan_auto_enabled = False
+        self.client.fan_level = 5
+        self.runtime_data.fan_level = 5
+        self.client.status = self.pkg.StoveStatus(
+            raw_hex="10000000af060004190800d230010000013001",
+            state_code=6,
+            state_label="Modulation",
+            b2=0,
+            flue_c=175,
+            ambient_c=21.0,
+            stove_clock="19:08",
+        )
+        await self.pkg._async_poll_cycle(self.hass, self.runtime_data)
+        self.assertEqual(self.client.fan_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

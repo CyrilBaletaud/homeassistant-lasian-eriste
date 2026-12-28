@@ -89,11 +89,30 @@ class TestFanControl(unittest.TestCase):
         self.assertEqual(fc.compute_target_fan_level(120, 6), 2)
         self.assertEqual(fc.compute_target_fan_level(115, 6), 1)
 
-    def test_decide_fan_level_inactive_states(self) -> None:
-        for state_code in (0, 2, 6, 10, 11):
-            decision = fc.decide_fan_level(state_code, 170, 2, None, 1000.0)
-            self.assertEqual(decision.action, "skip_inactive_state")
-            self.assertIsNone(decision.target_level)
+    def test_decide_fan_level_park_states(self) -> None:
+        park_states = (0, 1, 2, 3, 4, 6, 7, 10, 11)
+        for state_code in park_states:
+            with self.subTest(state_code=state_code):
+                for level in (0, 2, 4, 5, 6, 7):
+                    # Park bypasses cooldown
+                    decision = fc.decide_fan_level(state_code, 170, level, 990.0, 1000.0)
+                    self.assertEqual(decision.action, "park")
+                    self.assertEqual(decision.target_level, 1)
+
+                parked = fc.decide_fan_level(state_code, 170, 1, 990.0, 1000.0)
+                self.assertEqual(parked.action, "parked")
+                self.assertEqual(parked.target_level, 1)
+
+                unknown = fc.decide_fan_level(state_code, 170, None, None, 1000.0)
+                self.assertEqual(unknown.action, "skip_inactive_state")
+                self.assertIsNone(unknown.target_level)
+
+    def test_decide_fan_level_inactive_fault_and_unknown_states(self) -> None:
+        for state_code in (8, 9, 99):
+            with self.subTest(state_code=state_code):
+                decision = fc.decide_fan_level(state_code, 170, 4, None, 1000.0)
+                self.assertEqual(decision.action, "skip_inactive_state")
+                self.assertIsNone(decision.target_level)
 
     def test_decide_fan_level_unchanged_and_apply(self) -> None:
         same = fc.decide_fan_level(5, 162, 4, None, 1000.0)
