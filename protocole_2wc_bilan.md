@@ -174,7 +174,11 @@ Cross-vérifiés avec la filemap officielle `2ways_SYEVO0000564_000000000001-las
 | `030E0171` | `0e01710006000100060000000101710000` | `6` | `1..6` | `RW` | Nombre de paliers manuels combustion (`P03`) |
 | `030E023C` | `0e023c00000000000100000001023c0000` | `0` | `0..1` | `RW` | Chauffage automatique uniquement (`A04`) |
 | **`030E02B9`** | `0e02b90001000000010000000102b90000` | **`1`** | **`0..1`** | **`RW`** | **Interrupteur Stand-by (`1`=ON, `0`=OFF — écriture `050e02b9...` validée)** |
-| `030E0198` | `0e01980002000000020000000101980000` | `2` | `0..2` | `RW` | **Paramètre `A01`** (bascule automatiquement `1 ↔ 2` avec `030E02B9` : `1`=Modulation seule, `2`=Modulation + Standby) |
+| `030E0198` | `0e01980002000000020000000101980000` | `2` | `0..2` | `RW` | **Paramètre `A01` (`0`=Extinction, `1`=Modulation seule, `2`=Modulation + Standby selon `D23`/`D27` + `T43`)** — bascule automatiquement `1 ↔ 2` avec `030E02B9` |
+| **`030E0421`** | `0e04210001000000320000000104210000` | **`1` → `0`** | **`0..50`** | **`RW`** | **Paramètre `D23` (TP04) — delta ambiant local (°C) au-dessus de la consigne avant décompte `T43` (`Modulation → Standby`) ; passée à `0 °C` le 29/12/2026 (écriture `050e0421...` validée)** |
+| `030E0168` | `0e01680001000000320000000101680000` | `1` | `0..50` | `RW` | **Paramètre `D27` (TP04) — delta ambiant distant (°C) au-dessus de la consigne avant décompte `T43` (`Modulation → Standby`)** |
+| `030E01D2` | `0e01d2012c000025800000000101d20000` | `300` | `0..9600` | `RW` | **Paramètre `T43` (TP05) — temporisation (s) en `Modulation` au-dessus de `consigne + D23` avant passage en `Veille` (`300 s` = 5 min)** |
+| `030E0231` | `0e02310000000000010100000102310000` | `0` | `0..1` | `RO` | Sélecteur thermostat (`0`=Local/Principal, confirme l'utilisation de `D23`) |
 
 ### Validation en direct de l'écriture sur `030E023F` (`V6 → V1 → V4`)
 
@@ -191,6 +195,18 @@ Même format que pour `0312005A` : préfixer l'enregistrement complet de 17 octe
 | `V4` | `V4` (`822 ms`) | `V4` (`865 ms`) | `140 V` *(rampe de remontée à +2 s)* | `161 °C` | `20,0 °C` |
 
 > **Note importante — mode `Modulation` (`b5 = 6`) :** lorsque le poêle passe en `Modulation`, la carte mère reprend la main sur la tension du ventilateur ambiant (observée à `140 V` dans `03120002`, y compris avec `030E023F` réglé sur `V4`). L'asservissement logiciel est donc restreint à l'état `Marche` (`b5 = 5`).
+
+### Validation en direct de l'écriture sur `030E0421` (`D23` : `1 °C` → `0 °C`)
+
+Avec `A01 = 2` (`Modulation + Standby`), la logique TiEmme NG01 fait passer le poêle en `Modulation` dès que `ambiante ≥ consigne`, puis en `Veille` (Stand-by) seulement après **`T43` secondes** (`300 s` = 5 min) passées à **`ambiante ≥ consigne + D23`**. Le réglage d'usine `D23 = 1 °C` + `T43 = 300 s` maintenait le poêle en `Modulation` pendant 28 à 45 min avec dépassement ambiant jusqu'à `+2 °C` par inertie.
+
+Même format d'écriture que pour `0312005A` et `030E023F` (opcode `05` + trame de 17 octets avec octets `3..4` modifiés). Test exécuté le 29/12/2026 sur `192.168.1.101:80` :
+
+- Lecture préalable `030E0421` : `0e04210001000000320000000104210000` (`val=1`, `min=0`, `max=50`, `RW`, `787,5 ms`)
+- Requête d'écriture : `["2WC","1","050e04210000000000320000000104210000"]`
+- Écho : `0e04210000000000320000000104210000` (`val=0`, `863,2 ms`)
+- Relecture groupée à `t+2 s` (`030E0421` + `030E01D2` + `030E0198`, `665,0 ms`) : **`D23 = 0 °C`**, **`T43 = 300 s`**, **`A01 = 2`**
+- Relecture de persistance à `t+7 s` (`030E0421`, `837,3 ms`) : **`D23 = 0 °C`** (`0e04210000000000320000000104210000`)
 
 ---
 
